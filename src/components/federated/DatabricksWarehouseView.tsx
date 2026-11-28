@@ -21,7 +21,8 @@ import {
   ArrowRight,
   ChevronDown,
   ChevronRight,
-  Compass
+  Compass,
+  HelpCircle
 } from 'lucide-react';
 
 const PRESET_QUERIES = [
@@ -87,6 +88,7 @@ export const DatabricksWarehouseView: React.FC = () => {
   const [isRunningSql, setIsRunningSql] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [selectedTableName, setSelectedTableName] = useState<string>('bronze_ecommerce_events');
+  const [isSqlTooltipOpen, setIsSqlTooltipOpen] = useState(false);
 
   // Connect Cloud Workspace modal
   const [isConnectOpen, setIsConnectOpen] = useState(false);
@@ -291,34 +293,54 @@ export const DatabricksWarehouseView: React.FC = () => {
           <Layers className={`w-4 h-4 shrink-0 ${activeStep === 'tables' ? 'text-sky-200' : 'text-[#94A3B8]'}`} />
         </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveStep('sql')}
-          className={`px-4 py-3 rounded-lg text-left transition-all flex items-center justify-between cursor-pointer ${
-            activeStep === 'sql'
-              ? 'bg-gradient-to-r from-[#051636] via-[#0A2B60] to-[#10428E] text-white shadow-xs'
-              : 'bg-white hover:bg-[#F8FAFC] text-[#1E2229]'
-          }`}
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span
-              className={`w-6 h-6 rounded-md text-[11px] font-bold flex items-center justify-center shrink-0 tabular-nums ${
-                activeStep === 'sql'
-                  ? 'bg-white text-[#0A2B60]'
-                  : 'bg-[#EBF3FC] text-[#0D66D0]'
-              }`}
-            >
-              3
-            </span>
-            <div className="min-w-0">
-              <p className="text-xs font-bold truncate">SQL Query Runner</p>
-              <p className={`text-[11px] truncate ${activeStep === 'sql' ? 'text-blue-100' : 'text-[#596780]'}`}>
-                Run ready-made or custom Delta SQL
+        <div className="relative group/sql-step">
+          <button
+            type="button"
+            onClick={() => setActiveStep('sql')}
+            className={`w-full px-4 py-3 rounded-lg text-left transition-all flex items-center justify-between cursor-pointer ${
+              activeStep === 'sql'
+                ? 'bg-gradient-to-r from-[#051636] via-[#0A2B60] to-[#10428E] text-white shadow-xs'
+                : 'bg-white hover:bg-[#F8FAFC] text-[#1E2229]'
+            }`}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span
+                className={`w-6 h-6 rounded-md text-[11px] font-bold flex items-center justify-center shrink-0 tabular-nums ${
+                  activeStep === 'sql'
+                    ? 'bg-white text-[#0A2B60]'
+                    : 'bg-[#EBF3FC] text-[#0D66D0]'
+                }`}
+              >
+                3
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-bold truncate">SQL Query Runner</p>
+                <p className={`text-[11px] truncate ${activeStep === 'sql' ? 'text-blue-100' : 'text-[#596780]'}`}>
+                  Run ready-made or custom Delta SQL
+                </p>
+              </div>
+            </div>
+            <Terminal className={`w-4 h-4 shrink-0 ${activeStep === 'sql' ? 'text-sky-200' : 'text-[#94A3B8]'}`} />
+          </button>
+
+          {/* Hover Tooltip on Step 3 Navigation Tab */}
+          <div
+            role="tooltip"
+            className="pointer-events-none opacity-0 group-hover/sql-step:opacity-100 group-focus-within/sql-step:opacity-100 transition-opacity duration-150 absolute right-0 top-full mt-2 w-80 bg-[#0F172A] text-white rounded-xl border border-slate-700 shadow-xl p-3.5 z-30 text-left space-y-2"
+          >
+            <p className="text-xs font-bold text-sky-300">
+              Instant answers from live store &amp; customer data
+            </p>
+            <div className="space-y-1.5 text-[11px] leading-relaxed text-slate-200">
+              <p>
+                <span className="font-semibold text-white">Why use it:</span> Verify captured events, inspect unified profiles, and slice Bronze/Silver/Gold tables without leaving the CDP.
+              </p>
+              <p>
+                <span className="font-semibold text-white">Your benefit:</span> Spot high-value abandoned carts, measure funnel drop-offs, and export results to CSV in one click.
               </p>
             </div>
           </div>
-          <Terminal className={`w-4 h-4 shrink-0 ${activeStep === 'sql' ? 'text-sky-200' : 'text-[#94A3B8]'}`} />
-        </button>
+        </div>
       </div>
 
       {/* ===================================================================== */}
@@ -604,10 +626,55 @@ export const DatabricksWarehouseView: React.FC = () => {
       {/* STEP 3: FOCUSED SQL QUERY RUNNER                                      */}
       {/* ===================================================================== */}
       {activeStep === 'sql' && (
-        <div className="bg-white rounded-xl border border-[#93C5FD] shadow-2xs overflow-hidden">
-          <div className="bg-gradient-to-r from-[#051636] via-[#0A2B60] to-[#10428E] text-white px-6 py-4 border-b border-[#071E47] flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-bold text-white">Step 3 · Delta SQL Query Runner</h2>
+        <div className="bg-white rounded-xl border border-[#93C5FD] shadow-2xs">
+          <div className="bg-gradient-to-r from-[#051636] via-[#0A2B60] to-[#10428E] text-white px-6 py-4 rounded-t-xl border-b border-[#071E47] flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-bold text-white">Step 3 · Delta SQL Query Runner</h2>
+                <div
+                  className="relative"
+                  onMouseEnter={() => setIsSqlTooltipOpen(true)}
+                  onMouseLeave={() => setIsSqlTooltipOpen(false)}
+                >
+                  <button
+                    type="button"
+                    aria-label="What is the Delta SQL Query Runner for?"
+                    aria-expanded={isSqlTooltipOpen}
+                    onClick={() => setIsSqlTooltipOpen((prev) => !prev)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/15 hover:bg-white/25 border border-white/25 text-[11px] font-semibold text-sky-100 transition-colors cursor-pointer"
+                  >
+                    <HelpCircle className="w-3.5 h-3.5 text-sky-200" />
+                    <span>Why use this?</span>
+                  </button>
+
+                  {isSqlTooltipOpen && (
+                    <div
+                      role="tooltip"
+                      className="absolute left-0 top-full mt-2 w-80 sm:w-96 bg-[#0F172A] text-white rounded-xl border border-slate-700 shadow-2xl p-4 z-30 space-y-2.5 text-left"
+                    >
+                      <div className="pb-2 border-b border-slate-800">
+                        <p className="text-[11px] uppercase tracking-wider font-bold text-sky-300">
+                          Key Benefit
+                        </p>
+                        <p className="text-xs font-semibold text-white mt-0.5">
+                          Instant answers from live storefront &amp; customer data using SQL.
+                        </p>
+                      </div>
+
+                      <div className="space-y-1.5 text-xs text-slate-200 leading-relaxed">
+                        <p>
+                          <span className="font-semibold text-white">Why use it:</span>{' '}
+                          Confirm storefront clicks and purchases landed accurately, and filter Bronze, Silver, or Gold tables directly inside the CDP—no external BI tool needed.
+                        </p>
+                        <p>
+                          <span className="font-semibold text-white">What you get:</span>{' '}
+                          Live funnel metrics, prioritized high-value abandoned carts for recovery, and one-click CSV exports for teams and campaigns.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
               <p className="text-xs text-blue-100 mt-0.5">
                 Pick a starter query from the dropdown or edit the SQL below, then click Run Delta SQL.
               </p>

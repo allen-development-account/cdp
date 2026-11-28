@@ -121,7 +121,7 @@ export const LiveEcommerceStorefrontView: React.FC = () => {
         map.set(ev.id, ev);
       }
     }
-    return Array.from(map.values()).slice(0, 40);
+    return Array.from(map.values()).slice(0, 80);
   }, [streamEvents, polledEvents]);
 
   // Count distinct unified profiles only once a storefront shopper is actually identified & stitched
@@ -428,13 +428,16 @@ export const LiveEcommerceStorefrontView: React.FC = () => {
             <div className="px-5 py-4">
               <div className="text-xs text-[#64748B] font-medium">Abandoned Carts</div>
               <div className="text-xl font-bold font-mono text-[#0A3D82] tabular-nums mt-0.5">
-                {(databricksStatus?.totalCartAbandonments ?? 0).toLocaleString()}
+                {Math.max(
+                  databricksStatus?.totalCartAbandonments ?? 0,
+                  loggedEvents.filter((e) => e.eventType === 'CartAbandoned').length
+                ).toLocaleString()}
               </div>
             </div>
           </div>
 
           {/* Event Feed */}
-          <div className="divide-y divide-[#EEF1F5] max-h-[360px] overflow-y-auto">
+          <div className="divide-y divide-[#EEF1F5] max-h-[420px] overflow-y-auto">
             {loggedEvents.length === 0 ? (
               <div className="p-10 text-center space-y-1.5">
                 <p className="text-sm font-semibold text-[#334155]">No storefront events logged yet</p>
@@ -444,10 +447,90 @@ export const LiveEcommerceStorefrontView: React.FC = () => {
               </div>
             ) : (
               loggedEvents.map((ev) => {
+                const p = ev.payload || {};
                 const actor = ev.identifiers?.email || ev.identifiers?.cookieId || 'Guest';
-                const productName = ev.payload?.product_name;
-                const searchQ = ev.payload?.search_query;
                 const matchedProfileId = ev.stitchingLog?.matchedProfileId;
+
+                const getEventDetails = (): string => {
+                  switch (ev.eventType) {
+                    case 'Purchase':
+                      return `${p.transaction_id ? `Order ${p.transaction_id}` : 'Order Completed'}${p.product_name ? ` · ${p.product_name}` : ''}`;
+                    case 'CartAbandoned': {
+                      const count = p.cart_items_count ?? (Array.isArray(p.items) ? p.items.length : undefined);
+                      const val = typeof p.cart_total === 'number' ? ` ($${p.cart_total.toLocaleString()})` : '';
+                      const reasonMap: Record<string, string> = {
+                        checkout_cancelled: 'Checkout cancelled',
+                        saved_for_later: 'Saved cart for later',
+                        idle_checkout_timeout_20s: 'Idle 20s in checkout',
+                        idle_session_timeout_20s: 'Idle 20s with cart',
+                        tab_closed_during_checkout: 'Closed tab in checkout',
+                        tab_closed_with_cart: 'Closed tab with cart'
+                      };
+                      const reasonLabel = reasonMap[String(p.abandon_reason || '')] || 'Cart abandoned';
+                      return `${reasonLabel}${count ? ` · ${count} item${count === 1 ? '' : 's'}` : ''}${val}`;
+                    }
+                    case 'CheckoutStarted': {
+                      const count = p.cart_items_count;
+                      const val = typeof p.cart_total === 'number' ? ` ($${p.cart_total.toLocaleString()})` : '';
+                      return `${p.product_name || 'Checkout'}${count ? ` · ${count} item${count === 1 ? '' : 's'}` : ''}${val}`;
+                    }
+                    case 'CheckoutExited':
+                      return `Returned to catalog from checkout (${p.cart_items_count || 0} item${p.cart_items_count === 1 ? '' : 's'} in cart)`;
+                    case 'CartViewed':
+                      return `Opened cart drawer (${p.cart_items_count ?? 0} item${p.cart_items_count === 1 ? '' : 's'}${typeof p.cart_total === 'number' ? ` · $${p.cart_total.toLocaleString()}` : ''})`;
+                    case 'AddToCart':
+                      return `${p.product_name || 'Item'}${typeof p.unit_price === 'number' ? ` ($${p.unit_price.toLocaleString()})` : ''} · Cart: ${p.cart_items_count ?? 1}`;
+                    case 'RemoveFromCart':
+                      return `Removed ${p.product_name || 'item'} · Cart: ${p.cart_items_count ?? 0}`;
+                    case 'WishlistAdd':
+                      return `Saved ${p.product_name || 'item'} to wishlist`;
+                    case 'WishlistRemove':
+                      return `Removed ${p.product_name || 'item'} from wishlist`;
+                    case 'ProductView':
+                      return `Viewed specs: ${p.product_name || 'Product'}`;
+                    case 'Search':
+                      return `Search: "${p.search_query || ''}"${typeof p.results_count === 'number' ? ` (${p.results_count} results)` : ''}`;
+                    case 'ProductSort':
+                      return `Sorted catalog by ${p.sort_label || p.sort_by || 'Featured'}`;
+                    case 'PromoApplied':
+                      return `Applied promo ${p.promo_code || ''}${typeof p.discount_amount === 'number' ? ` (-$${p.discount_amount.toLocaleString()})` : ''}`;
+                    case 'ShippingSelected':
+                      return `${p.shipping_label || p.shipping_method || 'Shipping updated'}${typeof p.shipping_cost === 'number' ? (p.shipping_cost === 0 ? ' (FREE)' : ` ($${p.shipping_cost})`) : ''}`;
+                    case 'PaymentSelected':
+                      return `Selected payment: ${p.payment_label || p.payment_method || 'Card'}`;
+                    case 'ProfileDetailsFilled':
+                      return `Profile details filled: ${p.profile_name || p.generated_email || 'Customer'}`;
+                    case 'CustomerSignIn':
+                      return `Signed in as ${p.fullName || ev.identifiers?.email || 'Customer'}`;
+                    case 'CustomerSignOut':
+                      return `Signed out to guest${p.previous_email ? ` (${p.previous_email})` : ''}`;
+                    case 'ReceiptPrinted':
+                      return `Printed receipt${p.transaction_id ? ` for ${p.transaction_id}` : ''}`;
+                    case 'CelebrationReplayed':
+                      return `Replayed order celebration${p.transaction_id ? ` (${p.transaction_id})` : ''}`;
+                    case 'PageView':
+                      return p.returned_from
+                        ? `Returned to ${p.page_section || 'Catalog'} from ${p.returned_from}`
+                        : `Category: ${p.category || 'All'}`;
+                    default:
+                      return (ev.eventType as string) === 'TestProfileFilled'
+                        ? `Profile details filled: ${p.profile_name || p.generated_email || 'Customer'}`
+                        : p.product_name || p.category || ev.channel;
+                  }
+                };
+
+                const displayEventType =
+                  (ev.eventType as string) === 'TestProfileFilled' ? 'ProfileDetailsFilled' : ev.eventType;
+
+                const badgeTone =
+                  displayEventType === 'Purchase'
+                    ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
+                    : displayEventType === 'CartAbandoned'
+                    ? 'bg-[#FEF3C7] border-[#FDE68A] text-[#92400E]'
+                    : displayEventType === 'RemoveFromCart' || displayEventType === 'WishlistRemove' || displayEventType === 'CheckoutExited'
+                    ? 'bg-[#F8FAFC] border-[#CBD5E1] text-[#334155]'
+                    : 'bg-[#EFF6FF] border-[#C7DFFE] text-[#0A3D82]';
+
                 return (
                   <div
                     key={ev.id}
@@ -455,22 +538,16 @@ export const LiveEcommerceStorefrontView: React.FC = () => {
                   >
                     <div className="space-y-0.5 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-[#0A3D82] bg-[#EFF6FF] border border-[#C7DFFE] px-2 py-0.5 rounded">
-                          <Zap className="w-3 h-3 text-[#1473E6]" />
-                          {ev.eventType}
+                        <span className={`inline-flex items-center gap-1 text-xs font-bold border px-2 py-0.5 rounded ${badgeTone}`}>
+                          <Zap className="w-3 h-3" />
+                          {displayEventType}
                         </span>
                         <span className="text-xs font-medium text-[#0F172A]">
-                          {productName
-                            ? productName
-                            : searchQ
-                            ? `Search: "${searchQ}"`
-                            : ev.payload?.category
-                            ? `Category: ${ev.payload.category}`
-                            : ev.channel}
+                          {getEventDetails()}
                         </span>
-                        {typeof ev.payload?.total_amount === 'number' && (
+                        {typeof p.total_amount === 'number' && (
                           <span className="text-xs font-mono font-semibold text-[#059669] tabular-nums">
-                            ${ev.payload.total_amount.toLocaleString()}
+                            ${p.total_amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                           </span>
                         )}
                       </div>

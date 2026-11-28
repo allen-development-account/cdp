@@ -6,7 +6,6 @@ import {
   Heart,
   User,
   UserCheck,
-  Sparkles,
   Plus,
   Minus,
   Trash2,
@@ -28,6 +27,7 @@ import {
   CompletedOrderReceipt
 } from './StorefrontCheckoutPages';
 
+import apexLogoImg from '../../assets/images/apex_gadgets_logo_1795893046432.jpg';
 import headphonesImg from '../../assets/images/store_headphones_1795866085443.jpg';
 import laptopImg from '../../assets/images/store_laptop_1795866086198.jpg';
 import serverImg from '../../assets/images/store_server_1795866086634.jpg';
@@ -239,9 +239,10 @@ export const StandaloneStorefrontApp: React.FC = () => {
   const [storePage, setStorePage] = useState<'catalog' | 'checkout' | 'confirmation'>('catalog');
   const [shippingCity, setShippingCity] = useState(initialCity);
   const [completedReceipt, setCompletedReceipt] = useState<CompletedOrderReceipt | null>(null);
-  const [addedFeedbackSku, setAddedFeedbackSku] = useState<string | null>(null);
+  const [activityTick, setActivityTick] = useState(0);
 
   const abandonEmittedRef = useRef<boolean>(false);
+  const lastLoggedSearchRef = useRef<string>('');
   const catalogSectionRef = useRef<HTMLElement | null>(null);
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
 
@@ -252,46 +253,18 @@ export const StandaloneStorefrontApp: React.FC = () => {
     });
   }, []);
 
-  // Personalized edge offer
-  const [edgeOffer, setEdgeOffer] = useState<{ headline: string; badge: string; promoCode?: string } | null>(null);
-
   const cartTotal = Number(cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0).toFixed(2));
   const cartItemsCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
   // Ensure body is cleanly scrollable in standalone storefront tab
   useEffect(() => {
-    document.title = 'Apex Hardware & Audio — Official Online Store';
+    document.title = 'Apex Online Gadgets Store';
     document.body.classList.remove('overflow-hidden');
     document.body.classList.add('overflow-y-auto', 'bg-[#F8FAFC]');
     return () => {
       document.body.classList.add('overflow-hidden');
       document.body.classList.remove('overflow-y-auto', 'bg-[#F8FAFC]');
     };
-  }, []);
-
-  const fetchEdgeOffer = useCallback(async (currentEcid: string, currentEmail: string) => {
-    try {
-      const res = await fetch('/api/v1/edge/decide', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ecid: currentEcid,
-          email: currentEmail || undefined,
-          placement: 'storefront_hero'
-        })
-      });
-      if (!res.ok) return;
-      const decision = await res.json();
-      if (decision?.selectedOffer) {
-        setEdgeOffer({
-          headline: decision.selectedOffer.headline || decision.selectedOffer.title,
-          badge: decision.selectedOffer.badge || 'Member Offer',
-          promoCode: decision.selectedOffer.promoCode
-        });
-      }
-    } catch {
-      // ignore
-    }
   }, []);
 
   const sendCollectEvent = useCallback(async (
@@ -312,7 +285,7 @@ export const StandaloneStorefrontApp: React.FC = () => {
       ...(overrideIdentity?.lastName ? { lastName: overrideIdentity.lastName } : {}),
       ...(overrideIdentity?.city ? { city: overrideIdentity.city } : {}),
       page_url: window.location.href,
-      storefront_app: 'Apex Hardware Storefront',
+      storefront_app: 'Apex Online Gadgets Store',
       ...extraPayload
     };
 
@@ -322,21 +295,20 @@ export const StandaloneStorefrontApp: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
-      fetchEdgeOffer(ecid, emailToSend);
     } catch {
       // ignore
     }
-  }, [ecid, shopperEmail, fetchEdgeOffer]);
+  }, [ecid, shopperEmail]);
 
-  // Initial PageView or Identify on store entry
+  // Initial PageView or CustomerSignIn on store entry
   const didInitRef = useRef(false);
   useEffect(() => {
     if (!didInitRef.current) {
       didInitRef.current = true;
       if (initialMode === 'customer' && initialEmail) {
         sendCollectEvent(
-          'Identify',
-          { cart_total: 0, cart_items_count: 0 },
+          'CustomerSignIn',
+          { page_section: 'Storefront Home', cart_total: 0, cart_items_count: 0 },
           {
             email: initialEmail,
             fullName: initialName,
@@ -347,6 +319,7 @@ export const StandaloneStorefrontApp: React.FC = () => {
         );
       } else {
         sendCollectEvent('PageView', {
+          page_section: 'Storefront Home',
           category: 'All',
           cart_total: 0,
           cart_items_count: 0
@@ -355,9 +328,9 @@ export const StandaloneStorefrontApp: React.FC = () => {
     }
   }, [initialMode, initialEmail, initialName, initialFirstName, initialLastName, initialCity, sendCollectEvent]);
 
-  // Background idle cart abandonment check (20s)
+  // Background idle cart abandonment check (20s across both Catalog and Checkout)
   useEffect(() => {
-    if (cart.length === 0 || storePage !== 'catalog') return;
+    if (cart.length === 0 || storePage === 'confirmation') return;
     if (abandonEmittedRef.current) return;
 
     const timer = setTimeout(() => {
@@ -368,7 +341,7 @@ export const StandaloneStorefrontApp: React.FC = () => {
         sendCollectEvent('CartAbandoned', {
           cart_total: totalNow,
           cart_items_count: countNow,
-          abandon_reason: 'idle_session_timeout_20s',
+          abandon_reason: storePage === 'checkout' ? 'idle_checkout_timeout_20s' : 'idle_session_timeout_20s',
           sku: cart[0]?.product.sku,
           product_name: cart[0]?.product.name,
           category: cart[0]?.product.category,
@@ -383,30 +356,150 @@ export const StandaloneStorefrontApp: React.FC = () => {
     }, 20000);
 
     return () => clearTimeout(timer);
-  }, [cart, storePage, sendCollectEvent]);
+  }, [cart, storePage, activityTick, sendCollectEvent]);
+
+  // Emit CartAbandoned reliably via sendBeacon if user closes or navigates away from tab with items in cart
+  useEffect(() => {
+    const handlePageHide = () => {
+      if (cart.length === 0 || storePage === 'confirmation' || abandonEmittedRef.current) return;
+      abandonEmittedRef.current = true;
+      const totalNow = Number(cart.reduce((s, i) => s + i.product.price * i.quantity, 0).toFixed(2));
+      const countNow = cart.reduce((s, i) => s + i.quantity, 0);
+      const beaconPayload = {
+        timestamp: new Date().toISOString(),
+        channel: 'Web SDK',
+        schemaId: 'xdm_experience_event',
+        event_name: 'CartAbandoned',
+        anon_cookie_id: ecid,
+        ...(shopperEmail ? { customer_email: shopperEmail } : {}),
+        page_url: window.location.href,
+        storefront_app: 'Apex Online Gadgets Store',
+        cart_total: totalNow,
+        cart_items_count: countNow,
+        abandon_reason: storePage === 'checkout' ? 'tab_closed_during_checkout' : 'tab_closed_with_cart',
+        sku: cart[0]?.product.sku,
+        product_name: cart[0]?.product.name,
+        category: cart[0]?.product.category,
+        items: cart.map((i) => ({
+          sku: i.product.sku,
+          name: i.product.name,
+          qty: i.quantity,
+          unit_price: i.product.price
+        }))
+      };
+      try {
+        if (navigator.sendBeacon) {
+          navigator.sendBeacon(
+            '/api/v1/collect',
+            new Blob([JSON.stringify(beaconPayload)], { type: 'application/json' })
+          );
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    window.addEventListener('pagehide', handlePageHide);
+    return () => window.removeEventListener('pagehide', handlePageHide);
+  }, [cart, storePage, ecid, shopperEmail]);
+
+  // Debounced live Search logging while typing in the search bar
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      lastLoggedSearchRef.current = '';
+      return;
+    }
+    if (trimmed === lastLoggedSearchRef.current) return;
+    const timer = setTimeout(() => {
+      lastLoggedSearchRef.current = trimmed;
+      const matchesCount = STORE_PRODUCTS.filter((p) => {
+        const q = trimmed.toLowerCase();
+        return (
+          (selectedCategory === 'All' || p.category === selectedCategory) &&
+          (p.name.toLowerCase().includes(q) ||
+            p.category.toLowerCase().includes(q) ||
+            p.tagline.toLowerCase().includes(q) ||
+            p.features.some((f) => f.toLowerCase().includes(q)))
+        );
+      }).length;
+      sendCollectEvent('Search', {
+        search_query: trimmed,
+        results_count: matchesCount,
+        category: selectedCategory,
+        cart_total: cartTotal,
+        cart_items_count: cartItemsCount
+      });
+    }, 650);
+    return () => clearTimeout(timer);
+  }, [searchQuery, selectedCategory, cartTotal, cartItemsCount, sendCollectEvent]);
 
   const handleCategorySelect = (cat: string) => {
     setSelectedCategory(cat);
+    setActivityTick((t) => t + 1);
     sendCollectEvent('PageView', {
+      page_section: 'Catalog Category',
       category: cat,
       cart_total: cartTotal,
       cart_items_count: cartItemsCount
     });
   };
 
-  const handleSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!searchQuery.trim()) return;
-    sendCollectEvent('Search', {
-      search_query: searchQuery.trim(),
+  const handleSortChange = (nextSort: SortOption) => {
+    setSortBy(nextSort);
+    setActivityTick((t) => t + 1);
+    const sortLabels: Record<SortOption, string> = {
+      featured: 'Featured',
+      price_asc: 'Price: Low to High',
+      price_desc: 'Price: High to Low',
+      rating: 'Customer Rating'
+    };
+    sendCollectEvent('ProductSort', {
+      sort_by: nextSort,
+      sort_label: sortLabels[nextSort],
+      category: selectedCategory,
       cart_total: cartTotal,
       cart_items_count: cartItemsCount
     });
+  };
+
+  const handleOpenCartDrawer = () => {
+    setIsCartOpen(true);
+    setActivityTick((t) => t + 1);
+    sendCollectEvent('CartViewed', {
+      cart_total: cartTotal,
+      cart_items_count: cartItemsCount,
+      sku: cart[0]?.product.sku,
+      product_name: cart[0]?.product.name,
+      items: cart.map((i) => ({
+        sku: i.product.sku,
+        name: i.product.name,
+        qty: i.quantity,
+        unit_price: i.product.price
+      }))
+    });
+  };
+
+  const handleSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = searchQuery.trim();
+    if (!trimmed) return;
+    setActivityTick((t) => t + 1);
+    if (lastLoggedSearchRef.current !== trimmed) {
+      lastLoggedSearchRef.current = trimmed;
+      sendCollectEvent('Search', {
+        search_query: trimmed,
+        category: selectedCategory,
+        cart_total: cartTotal,
+        cart_items_count: cartItemsCount
+      });
+    }
     catalogSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const handleQuickView = (product: StoreProduct) => {
     setQuickViewProduct(product);
+    setActivityTick((t) => t + 1);
     sendCollectEvent('ProductView', {
       sku: product.sku,
       product_name: product.name,
@@ -419,23 +512,25 @@ export const StandaloneStorefrontApp: React.FC = () => {
 
   const handleWishlistToggle = (product: StoreProduct) => {
     const exists = wishlistSkus.includes(product.sku);
-    setWishlistSkus((prev) => (exists ? prev.filter((s) => s !== product.sku) : [...prev, product.sku]));
-    if (!exists) {
-      sendCollectEvent('WishlistAdd', {
-        sku: product.sku,
-        product_name: product.name,
-        category: product.category,
-        unit_price: product.price,
-        cart_total: cartTotal,
-        cart_items_count: cartItemsCount
-      });
-    }
+    const nextWishlist = exists
+      ? wishlistSkus.filter((s) => s !== product.sku)
+      : [...wishlistSkus, product.sku];
+    setWishlistSkus(nextWishlist);
+    setActivityTick((t) => t + 1);
+    sendCollectEvent(exists ? 'WishlistRemove' : 'WishlistAdd', {
+      sku: product.sku,
+      product_name: product.name,
+      category: product.category,
+      unit_price: product.price,
+      wishlist_count: nextWishlist.length,
+      cart_total: cartTotal,
+      cart_items_count: cartItemsCount
+    });
   };
 
   const handleAddToCart = (product: StoreProduct) => {
     abandonEmittedRef.current = false;
-    setAddedFeedbackSku(product.sku);
-    setTimeout(() => setAddedFeedbackSku((cur) => (cur === product.sku ? null : cur)), 1300);
+    setActivityTick((t) => t + 1);
 
     const existing = cart.find((c) => c.product.sku === product.sku);
     const nextCart = existing
@@ -468,6 +563,7 @@ export const StandaloneStorefrontApp: React.FC = () => {
     if (!target) return;
 
     abandonEmittedRef.current = false;
+    setActivityTick((t) => t + 1);
     const nextCart = cart
       .map((c) => (c.product.sku === sku ? { ...c, quantity: c.quantity + delta } : c))
       .filter((c) => c.quantity > 0);
@@ -483,12 +579,20 @@ export const StandaloneStorefrontApp: React.FC = () => {
       unit_price: target.product.price,
       quantity: Math.abs(delta),
       cart_total: nextTotal,
-      cart_items_count: nextCount
+      cart_items_count: nextCount,
+      items: nextCart.map((i) => ({
+        sku: i.product.sku,
+        name: i.product.name,
+        qty: i.quantity,
+        unit_price: i.product.price
+      }))
     });
   };
 
   const handleOpenCheckout = () => {
     if (cart.length === 0) return;
+    abandonEmittedRef.current = false;
+    setActivityTick((t) => t + 1);
     setIsCartOpen(false);
     navigateStorePage('checkout');
     sendCollectEvent('CheckoutStarted', {
@@ -505,7 +609,20 @@ export const StandaloneStorefrontApp: React.FC = () => {
     });
   };
 
-  const handleAbandonCheckout = () => {
+  const handleBackFromCheckout = () => {
+    abandonEmittedRef.current = false;
+    setActivityTick((t) => t + 1);
+    navigateStorePage('catalog');
+    sendCollectEvent('CheckoutExited', {
+      cart_total: cartTotal,
+      cart_items_count: cartItemsCount,
+      returned_to: 'catalog',
+      sku: cart[0]?.product.sku,
+      product_name: cart[0]?.product.name
+    });
+  };
+
+  const handleAbandonCheckout = (reason: 'checkout_cancelled' | 'saved_for_later' = 'checkout_cancelled') => {
     if (cart.length === 0) {
       navigateStorePage('catalog');
       return;
@@ -516,10 +633,16 @@ export const StandaloneStorefrontApp: React.FC = () => {
     sendCollectEvent('CartAbandoned', {
       cart_total: cartTotal,
       cart_items_count: cartItemsCount,
-      abandon_reason: 'checkout_cancelled',
+      abandon_reason: reason,
       sku: cart[0]?.product.sku,
       product_name: cart[0]?.product.name,
-      category: cart[0]?.product.category
+      category: cart[0]?.product.category,
+      items: cart.map((i) => ({
+        sku: i.product.sku,
+        name: i.product.name,
+        qty: i.quantity,
+        unit_price: i.product.price
+      }))
     });
   };
 
@@ -614,9 +737,10 @@ export const StandaloneStorefrontApp: React.FC = () => {
     setShopperName(fullName || cleanEmail.split('@')[0]);
     if (customer.city) setShippingCity(customer.city);
     setIsSignInOpen(false);
+    setActivityTick((t) => t + 1);
 
     sendCollectEvent(
-      'Identify',
+      'CustomerSignIn',
       { cart_total: cartTotal, cart_items_count: cartItemsCount },
       {
         email: cleanEmail,
@@ -629,6 +753,11 @@ export const StandaloneStorefrontApp: React.FC = () => {
   };
 
   const handleSignOutGuest = () => {
+    sendCollectEvent('CustomerSignOut', {
+      previous_email: shopperEmail || undefined,
+      cart_total: cartTotal,
+      cart_items_count: cartItemsCount
+    });
     const freshEcid = `ecid_store_${Math.random().toString(36).slice(2, 8)}`;
     try {
       localStorage.setItem('xlr8_ecid', freshEcid);
@@ -642,7 +771,6 @@ export const StandaloneStorefrontApp: React.FC = () => {
     setCompletedReceipt(null);
     navigateStorePage('catalog');
     abandonEmittedRef.current = false;
-    sendCollectEvent('PageView', { category: selectedCategory, cart_total: 0, cart_items_count: 0 }, { email: '' });
   };
 
   const filteredProducts = useMemo(() => {
@@ -672,52 +800,50 @@ export const StandaloneStorefrontApp: React.FC = () => {
           initialName={shopperName}
           initialEmail={shopperEmail}
           initialCity={shippingCity}
-          defaultPromoCode={edgeOffer?.promoCode}
-          onBackToStore={() => navigateStorePage('catalog')}
-          onCancelCheckout={handleAbandonCheckout}
+          onBackToStore={handleBackFromCheckout}
+          onCancelCheckout={() => handleAbandonCheckout('checkout_cancelled')}
+          onTrackEvent={(eventType, payload) => sendCollectEvent(eventType, payload)}
+          onFormActivity={() => setActivityTick((t) => t + 1)}
           onCompleteOrder={handleCompleteCheckoutOrder}
         />
       ) : storePage === 'confirmation' && completedReceipt ? (
         <StorefrontConfirmationPage
           order={completedReceipt}
-          onContinueShopping={() => navigateStorePage('catalog')}
+          onTrackEvent={(eventType, payload) => sendCollectEvent(eventType, payload)}
+          onContinueShopping={() => {
+            navigateStorePage('catalog');
+            sendCollectEvent('PageView', {
+              page_section: 'Catalog',
+              returned_from: 'confirmation',
+              category: selectedCategory,
+              cart_total: 0,
+              cart_items_count: 0
+            });
+          }}
         />
       ) : (
       <div className="min-h-full bg-[#F8FAFC] text-[#0F172A] flex flex-col">
-      {/* Top Promo Banner */}
-      <div className="bg-[#0B2245] text-white text-xs py-2.5 px-4 text-center">
-        {edgeOffer ? (
-          <div className="inline-flex flex-wrap items-center justify-center gap-2">
-            <Sparkles className="w-3.5 h-3.5 text-[#7DD3FC]" />
-            <span className="font-semibold">{edgeOffer.badge}:</span>
-            <span className="text-[#E2EEFD]">{edgeOffer.headline}</span>
-            {edgeOffer.promoCode && (
-              <span className="font-mono font-bold px-2 py-0.5 rounded bg-white/15 text-[#93C5FD]">
-                {edgeOffer.promoCode}
-              </span>
-            )}
-          </div>
-        ) : (
-          <span>Complimentary Express Shipping on Orders Over $250 · 30-Day Hassle-Free Returns · 2-Year Warranty</span>
-        )}
-      </div>
-
       {/* Storefront Header */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E2E8F0]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <button
             type="button"
             onClick={() => handleCategorySelect('All')}
-            className="flex items-center gap-2.5 shrink-0 cursor-pointer text-left"
+            className="flex items-center gap-3 shrink-0 cursor-pointer text-left"
           >
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#0F3D82] to-[#1473E6] text-white flex items-center justify-center shadow-xs">
-              <ShoppingBag className="w-4.5 h-4.5" />
+            <div className="w-10 h-10 rounded-xl overflow-hidden shadow-xs shrink-0">
+              <img
+                src={apexLogoImg}
+                alt="Apex Online Gadgets Store logo"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover scale-125"
+              />
             </div>
             <div>
-              <span className="text-base font-bold tracking-tight text-[#0F172A] block leading-none">
-                APEX STORE
+              <span className="text-sm sm:text-base font-bold tracking-tight text-[#0F172A] block leading-none">
+                Apex Online Gadgets Store
               </span>
-              <span className="text-[11px] text-[#64748B]">Audio, Workstations &amp; Smart Home</span>
+              <span className="text-[11px] text-[#64748B] mt-0.5 block">Audio, Workstations &amp; Smart Home</span>
             </div>
           </button>
 
@@ -748,7 +874,7 @@ export const StandaloneStorefrontApp: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => setIsCartOpen(true)}
+              onClick={handleOpenCartDrawer}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#1473E6] hover:bg-[#0D5EC2] text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 tabular-nums"
             >
               <ShoppingCart className="w-4 h-4" />
@@ -758,7 +884,7 @@ export const StandaloneStorefrontApp: React.FC = () => {
         </div>
 
         {/* Category Navigation */}
-        <div className="border-t border-[#F1F5F9] bg-white">
+        <div className="bg-gradient-to-r from-[#0B1E3D] via-[#103870] to-[#1473E6] border-t border-[#0F2A54]">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between gap-4 overflow-x-auto">
             <div className="flex items-center gap-2">
               {CATEGORIES.map((cat) => {
@@ -770,8 +896,8 @@ export const StandaloneStorefrontApp: React.FC = () => {
                     onClick={() => handleCategorySelect(cat)}
                     className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       active
-                        ? 'bg-[#0F172A] text-white'
-                        : 'text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9]'
+                        ? 'bg-white/22 text-white ring-1 ring-white/45 shadow-2xs'
+                        : 'text-white/90 hover:text-white hover:bg-white/12'
                     }`}
                   >
                     {cat}
@@ -781,8 +907,8 @@ export const StandaloneStorefrontApp: React.FC = () => {
             </div>
 
             {wishlistSkus.length > 0 && (
-              <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-[#475569] shrink-0 tabular-nums">
-                <Heart className="w-3.5 h-3.5 fill-[#1473E6] text-[#1473E6]" />
+              <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-white shrink-0 tabular-nums">
+                <Heart className="w-3.5 h-3.5 fill-white text-white" />
                 {wishlistSkus.length} Saved
               </span>
             )}
@@ -860,13 +986,40 @@ export const StandaloneStorefrontApp: React.FC = () => {
                 <span className="text-lg font-bold text-[#0F172A] tabular-nums">$2,499</span>
               </div>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleAddToCart(STORE_PRODUCTS[1])}
-                  className="flex-1 py-2.5 rounded-xl bg-[#1473E6] hover:bg-[#0D5EC2] text-white text-xs font-semibold transition-colors cursor-pointer"
-                >
-                  Add to Cart
-                </button>
+                {(() => {
+                  const flagshipQty = cart.find((c) => c.product.sku === STORE_PRODUCTS[1].sku)?.quantity ?? 0;
+                  return flagshipQty > 0 ? (
+                    <div className="flex-1 h-9.5 inline-flex items-center justify-between rounded-xl border border-[#1473E6] bg-white overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateQty(STORE_PRODUCTS[1].sku, -1)}
+                        aria-label={`Decrease ${STORE_PRODUCTS[1].name} quantity`}
+                        className="w-10 h-full flex items-center justify-center bg-[#EFF6FF] hover:bg-[#1473E6] text-[#1473E6] hover:text-white transition-colors cursor-pointer"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="px-3 text-xs font-bold font-mono text-[#0F172A] tabular-nums">
+                        {flagshipQty} in Cart
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateQty(STORE_PRODUCTS[1].sku, 1)}
+                        aria-label={`Increase ${STORE_PRODUCTS[1].name} quantity`}
+                        className="w-10 h-full flex items-center justify-center bg-[#1473E6] hover:bg-[#0D5EC2] text-white transition-colors cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleAddToCart(STORE_PRODUCTS[1])}
+                      className="flex-1 py-2.5 rounded-xl bg-[#1473E6] hover:bg-[#0D5EC2] text-white text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      Add to Cart
+                    </button>
+                  );
+                })()}
                 <button
                   type="button"
                   onClick={() => handleQuickView(STORE_PRODUCTS[1])}
@@ -911,7 +1064,7 @@ export const StandaloneStorefrontApp: React.FC = () => {
                 <select
                   id="store-sort"
                   value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as SortOption)}
+                  onChange={(e) => handleSortChange(e.target.value as SortOption)}
                   className="appearance-none bg-white border border-[#DCE3EE] rounded-lg pl-3 pr-8 py-1.5 text-xs font-semibold text-[#0F172A] focus:outline-none focus:border-[#1473E6] cursor-pointer"
                 >
                   <option value="featured">Featured</option>
@@ -943,7 +1096,7 @@ export const StandaloneStorefrontApp: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
               {filteredProducts.map((product) => {
                 const isWishlisted = wishlistSkus.includes(product.sku);
-                const isJustAdded = addedFeedbackSku === product.sku;
+                const cartQty = cart.find((c) => c.product.sku === product.sku)?.quantity ?? 0;
                 return (
                   <article
                     key={product.sku}
@@ -1034,27 +1187,38 @@ export const StandaloneStorefrontApp: React.FC = () => {
                             )}
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() => handleAddToCart(product)}
-                            className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-all inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
-                              isJustAdded
-                                ? 'bg-[#10B981] text-white'
-                                : 'bg-[#1473E6] hover:bg-[#0D5EC2] text-white'
-                            }`}
-                          >
-                            {isJustAdded ? (
-                              <>
-                                <Check className="w-3.5 h-3.5" />
-                                <span>Added</span>
-                              </>
-                            ) : (
-                              <>
-                                <ShoppingCart className="w-3.5 h-3.5" />
-                                <span>Add to Cart</span>
-                              </>
-                            )}
-                          </button>
+                          {cartQty > 0 ? (
+                            <div className="inline-flex items-center rounded-lg border border-[#1473E6] bg-white overflow-hidden shadow-2xs shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateQty(product.sku, -1)}
+                                aria-label={`Decrease ${product.name} quantity`}
+                                className="w-8 h-8 flex items-center justify-center bg-[#EFF6FF] hover:bg-[#1473E6] text-[#1473E6] hover:text-white transition-colors cursor-pointer"
+                              >
+                                <Minus className="w-3.5 h-3.5" />
+                              </button>
+                              <span className="min-w-8 px-2 text-center text-xs font-bold font-mono text-[#0F172A] tabular-nums">
+                                {cartQty}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateQty(product.sku, 1)}
+                                aria-label={`Increase ${product.name} quantity`}
+                                className="w-8 h-8 flex items-center justify-center bg-[#1473E6] hover:bg-[#0D5EC2] text-white transition-colors cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleAddToCart(product)}
+                              className="px-3.5 py-2 rounded-lg text-xs font-semibold transition-all inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 bg-[#1473E6] hover:bg-[#0D5EC2] text-white"
+                            >
+                              <ShoppingCart className="w-3.5 h-3.5" />
+                              <span>Add to Cart</span>
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -1108,11 +1272,18 @@ export const StandaloneStorefrontApp: React.FC = () => {
       {/* Authentic Store Footer */}
       <footer className={`border-t border-[#E2E8F0] bg-white pt-8 px-4 sm:px-6 mt-12 ${cartItemsCount > 0 ? 'pb-28' : 'pb-8'}`}>
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#64748B]">
-          <div className="flex items-center gap-2 font-semibold text-[#0F172A]">
-            <ShoppingBag className="w-4 h-4 text-[#1473E6]" />
-            <span>Apex Hardware &amp; Audio</span>
+          <div className="flex items-center gap-2.5 font-semibold text-[#0F172A]">
+            <div className="w-6 h-6 rounded-md overflow-hidden shrink-0">
+              <img
+                src={apexLogoImg}
+                alt="Apex Online Gadgets Store logo"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover scale-125"
+              />
+            </div>
+            <span>Apex Online Gadgets Store</span>
           </div>
-          <div>© 2026 Apex Hardware Inc. All rights reserved.</div>
+          <div>© 2026 Apex Online Gadgets Store. All rights reserved.</div>
           <div>{shopperEmail ? `Signed in as ${shopperEmail}` : 'Shopping as Guest'}</div>
         </div>
       </footer>
@@ -1123,7 +1294,7 @@ export const StandaloneStorefrontApp: React.FC = () => {
           <div className="pointer-events-auto max-w-2xl w-full bg-[#0B2245] text-white rounded-2xl border border-[#1E4F96] shadow-[0_20px_45px_-12px_rgba(11,34,69,0.55)] px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
             <button
               type="button"
-              onClick={() => setIsCartOpen(true)}
+              onClick={handleOpenCartDrawer}
               className="flex items-center gap-3.5 text-left cursor-pointer group"
             >
               <div className="w-10 h-10 rounded-xl bg-white/15 ring-1 ring-white/25 flex items-center justify-center shrink-0">
@@ -1240,7 +1411,7 @@ export const StandaloneStorefrontApp: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={handleAbandonCheckout}
+                    onClick={() => handleAbandonCheckout('saved_for_later')}
                     className="w-full py-2.5 rounded-xl bg-white border border-[#CBD5E1] hover:border-[#1473E6] text-[#475569] hover:text-[#1473E6] text-xs font-semibold transition-colors cursor-pointer"
                   >
                     Save for Later &amp; Close
@@ -1330,7 +1501,7 @@ export const StandaloneStorefrontApp: React.FC = () => {
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-2xs flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl max-w-md w-full border border-[#E2E8F0] shadow-2xl p-6 space-y-5 my-auto">
             <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
-              <h3 className="text-base font-bold text-[#0F172A]">Sign In to Apex Store</h3>
+              <h3 className="text-base font-bold text-[#0F172A]">Sign In to Apex Online Gadgets Store</h3>
               <button
                 type="button"
                 onClick={() => setIsSignInOpen(false)}

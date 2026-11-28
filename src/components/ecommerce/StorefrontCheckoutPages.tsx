@@ -11,11 +11,11 @@ import {
   Printer,
   RotateCcw,
   Shield,
-  ShoppingBag,
   Sparkles,
   Truck,
   Wand2
 } from 'lucide-react';
+import apexLogoImg from '../../assets/images/apex_gadgets_logo_1795893046432.jpg';
 import { ConfettiCannonCanvas } from './ConfettiCannonCanvas';
 
 export interface CheckoutProductItem {
@@ -58,6 +58,8 @@ interface StorefrontCheckoutPageProps {
   defaultPromoCode?: string;
   onBackToStore: () => void;
   onCancelCheckout: () => void;
+  onTrackEvent?: (eventType: string, payload?: Record<string, any>) => void;
+  onFormActivity?: () => void;
   onCompleteOrder: (details: {
     fullName: string;
     email: string;
@@ -83,6 +85,8 @@ export const StorefrontCheckoutPage: React.FC<StorefrontCheckoutPageProps> = ({
   defaultPromoCode,
   onBackToStore,
   onCancelCheckout,
+  onTrackEvent,
+  onFormActivity,
   onCompleteOrder
 }) => {
   const [fullName, setFullName] = useState(
@@ -118,8 +122,16 @@ export const StorefrontCheckoutPage: React.FC<StorefrontCheckoutPageProps> = ({
   const handleApplyPromo = () => {
     const code = promoInput.trim().toUpperCase();
     if (!code) return;
+    const calcDiscount = Number((subtotal * 0.1).toFixed(2));
     setPromoApplied(code);
     setPromoMessage(`Promo code "${code}" applied (10% off hardware).`);
+    onFormActivity?.();
+    onTrackEvent?.('PromoApplied', {
+      promo_code: code,
+      discount_amount: calcDiscount,
+      cart_total: Number(Math.max(0, subtotal - calcDiscount + shippingCost).toFixed(2)),
+      cart_items_count: cart.reduce((s, i) => s + i.quantity, 0)
+    });
   };
 
   const handleFillTestProfile = () => {
@@ -188,6 +200,8 @@ export const StorefrontCheckoutPage: React.FC<StorefrontCheckoutPageProps> = ({
     const expYear = String(27 + Math.floor(Math.random() * 5));
     const generatedCvc = String(Math.floor(100 + Math.random() * 899));
 
+    const selectedSpeed: 'express' | 'priority' = Math.random() > 0.5 ? 'priority' : 'express';
+
     setFullName(generatedName);
     setEmail(generatedEmail);
     setPhone(generatedPhone);
@@ -195,12 +209,21 @@ export const StorefrontCheckoutPage: React.FC<StorefrontCheckoutPageProps> = ({
     setCity(loc.city);
     setStateCode(loc.state);
     setZipCode(`${loc.zipPrefix}${zipSuffix}`);
-    setShippingMethod(Math.random() > 0.5 ? 'priority' : 'express');
+    setShippingMethod(selectedSpeed);
     setPaymentMethod('card');
     setCardNumber(`${cardPrefix} ${block2} ${block3} ${block4}`);
     setCardHolder(generatedName);
     setCardExpiry(`${expMonth}/${expYear}`);
     setCardCvc(generatedCvc);
+    onFormActivity?.();
+    onTrackEvent?.('ProfileDetailsFilled', {
+      profile_name: generatedName,
+      generated_email: generatedEmail,
+      city: loc.city,
+      shipping_method: selectedSpeed,
+      cart_total: subtotal,
+      cart_items_count: cart.reduce((s, i) => s + i.quantity, 0)
+    });
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -245,12 +268,17 @@ export const StorefrontCheckoutPage: React.FC<StorefrontCheckoutPageProps> = ({
             <span>Back to Store</span>
           </button>
 
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-[#0F3D82] text-white flex items-center justify-center">
-              <ShoppingBag className="w-4 h-4" />
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg overflow-hidden shadow-xs shrink-0">
+              <img
+                src={apexLogoImg}
+                alt="Apex Online Gadgets Store logo"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover scale-125"
+              />
             </div>
             <span className="text-sm sm:text-base font-bold tracking-tight text-[#0F172A]">
-              APEX STORE CHECKOUT
+              Apex Online Gadgets Store · Checkout
             </span>
           </div>
 
@@ -272,7 +300,11 @@ export const StorefrontCheckoutPage: React.FC<StorefrontCheckoutPageProps> = ({
       </header>
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-10">
-        <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        <form
+          onSubmit={handleSubmit}
+          onChange={() => onFormActivity?.()}
+          className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start"
+        >
           {/* Left Column: Customer, Shipping & Payment */}
           <div className="lg:col-span-7 space-y-6">
             {/* Section 1: Contact Information */}
@@ -390,7 +422,16 @@ export const StorefrontCheckoutPage: React.FC<StorefrontCheckoutPageProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <button
                     type="button"
-                    onClick={() => setShippingMethod('express')}
+                    onClick={() => {
+                      setShippingMethod('express');
+                      onFormActivity?.();
+                      onTrackEvent?.('ShippingSelected', {
+                        shipping_method: 'express',
+                        shipping_label: 'Express Courier (2 Days)',
+                        shipping_cost: 0,
+                        cart_total: Number(Math.max(0, subtotal - discountAmount).toFixed(2))
+                      });
+                    }}
                     className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between ${
                       shippingMethod === 'express'
                         ? 'border-[#1473E6] bg-[#EFF6FF] ring-1 ring-[#1473E6]/30'
@@ -406,7 +447,16 @@ export const StorefrontCheckoutPage: React.FC<StorefrontCheckoutPageProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => setShippingMethod('priority')}
+                    onClick={() => {
+                      setShippingMethod('priority');
+                      onFormActivity?.();
+                      onTrackEvent?.('ShippingSelected', {
+                        shipping_method: 'priority',
+                        shipping_label: 'Next-Day Priority Air',
+                        shipping_cost: 24,
+                        cart_total: Number(Math.max(0, subtotal - discountAmount + 24).toFixed(2))
+                      });
+                    }}
                     className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between ${
                       shippingMethod === 'priority'
                         ? 'border-[#1473E6] bg-[#EFF6FF] ring-1 ring-[#1473E6]/30'
@@ -435,7 +485,15 @@ export const StorefrontCheckoutPage: React.FC<StorefrontCheckoutPageProps> = ({
               <div className="grid grid-cols-3 gap-2.5 text-xs">
                 <button
                   type="button"
-                  onClick={() => setPaymentMethod('card')}
+                  onClick={() => {
+                    setPaymentMethod('card');
+                    onFormActivity?.();
+                    onTrackEvent?.('PaymentSelected', {
+                      payment_method: 'card',
+                      payment_label: 'Credit / Debit Card',
+                      cart_total: total
+                    });
+                  }}
                   className={`py-2.5 px-3 rounded-xl border font-semibold cursor-pointer transition-colors ${
                     paymentMethod === 'card'
                       ? 'border-[#1473E6] bg-[#EFF6FF] text-[#1473E6]'
@@ -446,7 +504,15 @@ export const StorefrontCheckoutPage: React.FC<StorefrontCheckoutPageProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPaymentMethod('wallet')}
+                  onClick={() => {
+                    setPaymentMethod('wallet');
+                    onFormActivity?.();
+                    onTrackEvent?.('PaymentSelected', {
+                      payment_method: 'wallet',
+                      payment_label: 'Apple Pay',
+                      cart_total: total
+                    });
+                  }}
                   className={`py-2.5 px-3 rounded-xl border font-semibold cursor-pointer transition-colors ${
                     paymentMethod === 'wallet'
                       ? 'border-[#1473E6] bg-[#EFF6FF] text-[#1473E6]'
@@ -457,7 +523,15 @@ export const StorefrontCheckoutPage: React.FC<StorefrontCheckoutPageProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPaymentMethod('invoice')}
+                  onClick={() => {
+                    setPaymentMethod('invoice');
+                    onFormActivity?.();
+                    onTrackEvent?.('PaymentSelected', {
+                      payment_method: 'invoice',
+                      payment_label: 'Corporate PO',
+                      cart_total: total
+                    });
+                  }}
                   className={`py-2.5 px-3 rounded-xl border font-semibold cursor-pointer transition-colors ${
                     paymentMethod === 'invoice'
                       ? 'border-[#1473E6] bg-[#EFF6FF] text-[#1473E6]'
@@ -659,11 +733,13 @@ export const StorefrontCheckoutPage: React.FC<StorefrontCheckoutPageProps> = ({
 interface StorefrontConfirmationPageProps {
   order: CompletedOrderReceipt;
   onContinueShopping: () => void;
+  onTrackEvent?: (eventType: string, payload?: Record<string, any>) => void;
 }
 
 export const StorefrontConfirmationPage: React.FC<StorefrontConfirmationPageProps> = ({
   order,
-  onContinueShopping
+  onContinueShopping,
+  onTrackEvent
 }) => {
   const [confettiKey, setConfettiKey] = useState(1);
 
@@ -676,11 +752,16 @@ export const StorefrontConfirmationPage: React.FC<StorefrontConfirmationPageProp
       <header className="bg-white border-b border-[#E2E8F0]">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#0F3D82] to-[#1473E6] text-white flex items-center justify-center">
-              <ShoppingBag className="w-4.5 h-4.5" />
+            <div className="w-9 h-9 rounded-xl overflow-hidden shadow-xs shrink-0">
+              <img
+                src={apexLogoImg}
+                alt="Apex Online Gadgets Store logo"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover scale-125"
+              />
             </div>
-            <span className="text-base font-bold tracking-tight text-[#0F172A]">
-              APEX STORE
+            <span className="text-sm sm:text-base font-bold tracking-tight text-[#0F172A]">
+              Apex Online Gadgets Store
             </span>
           </div>
 
@@ -722,7 +803,13 @@ export const StorefrontConfirmationPage: React.FC<StorefrontConfirmationPageProp
             )}
             <button
               type="button"
-              onClick={() => setConfettiKey((k) => k + 1)}
+              onClick={() => {
+                setConfettiKey((k) => k + 1);
+                onTrackEvent?.('CelebrationReplayed', {
+                  transaction_id: order.orderId,
+                  total_amount: order.total
+                });
+              }}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-xs font-semibold text-[#334155] cursor-pointer transition-colors"
             >
               <Sparkles className="w-3.5 h-3.5 text-[#1473E6]" />
@@ -855,7 +942,13 @@ export const StorefrontConfirmationPage: React.FC<StorefrontConfirmationPageProp
               </button>
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={() => {
+                  onTrackEvent?.('ReceiptPrinted', {
+                    transaction_id: order.orderId,
+                    total_amount: order.total
+                  });
+                  window.print();
+                }}
                 className="w-full py-2.5 rounded-xl bg-white border border-[#CBD5E1] hover:border-[#1473E6] text-xs font-semibold text-[#334155] hover:text-[#1473E6] inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
               >
                 <Printer className="w-3.5 h-3.5" />
