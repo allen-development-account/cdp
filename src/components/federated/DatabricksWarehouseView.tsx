@@ -557,25 +557,35 @@ export const DatabricksWarehouseView: React.FC = () => {
                       key={tbl.tableName}
                       type="button"
                       onClick={() => setSelectedTableName(tbl.tableName)}
-                      className={`w-full text-left p-4 rounded-xl border transition-all cursor-pointer ${
+                      className={`w-full text-left rounded-xl border overflow-hidden transition-all cursor-pointer ${
                         isSelected
-                          ? 'bg-[#EFF6FF] border-[#1473E6] shadow-2xs'
+                          ? 'bg-[#EFF6FF] border-2 border-[#1473E6] shadow-sm'
                           : 'bg-white border-[#E1E5EA] hover:border-[#93C5FD]'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="font-semibold text-[#0D66D0]">
-                          {LAYER_FRIENDLY_NAME[tbl.layer] || `${tbl.layer} Layer`}
-                        </span>
-                        <span className="font-mono font-bold text-[#1E2229] tabular-nums">
-                          {tbl.rowCount.toLocaleString()} rows
-                        </span>
+                      <div
+                        className={`px-4 py-3 text-white ${
+                          isSelected
+                            ? 'bg-gradient-to-r from-[#051636] via-[#0A2B60] to-[#10428E]'
+                            : 'bg-gradient-to-r from-[#1473E6] via-[#0F58B8] to-[#0A3D82]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-semibold text-blue-100">
+                            {LAYER_FRIENDLY_NAME[tbl.layer] || `${tbl.layer} Layer`}
+                          </span>
+                          <span className="font-mono font-bold text-white tabular-nums bg-white/15 border border-white/20 px-2 py-0.5 rounded">
+                            {tbl.rowCount.toLocaleString()} rows
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 mt-1.5">
+                          <Table2 className="w-4 h-4 text-white shrink-0" />
+                          <span className="text-sm font-bold font-mono text-white truncate">{tbl.tableName}</span>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2 mt-1.5">
-                        <Table2 className="w-4 h-4 text-[#1473E6] shrink-0" />
-                        <span className="text-sm font-bold font-mono text-[#1E2229] truncate">{tbl.tableName}</span>
+                      <div className="px-4 py-3">
+                        <p className="text-xs text-[#475569] leading-relaxed">{tbl.description}</p>
                       </div>
-                      <p className="text-xs text-[#475569] mt-1.5 leading-relaxed">{tbl.description}</p>
                     </button>
                   );
                 })}
