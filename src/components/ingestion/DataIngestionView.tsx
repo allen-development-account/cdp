@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useCDP } from '../../context/CDPContext';
 import { PageBackButton } from '../common/PageBackButton';
 import { ConfettiBlast } from '../common/ConfettiBlast';
+import { CustomerProfileModal } from '../profiles/CustomerProfileModal';
 import { SAMPLE_PRESET_PAYLOADS } from '../../data/seedData';
 import { TerminalLog } from '../common/TerminalLog';
 import { GuidedIngestionSetupWizard } from './GuidedIngestionSetupWizard';
@@ -179,7 +180,6 @@ export const DataIngestionView: React.FC = () => {
     ingestEvent,
     schemas,
     setActiveTab,
-    setSelectedProfileId,
     loadDemoSources,
     isLiveStreamConnected,
     liveWebSocketPingMs
@@ -192,6 +192,7 @@ export const DataIngestionView: React.FC = () => {
   const [showMoreSources, setShowMoreSources] = useState(false);
   const [completionSummary, setCompletionSummary] = useState<CompletionSummary | null>(null);
   const [confettiTriggerKey, setConfettiTriggerKey] = useState(0);
+  const [profileModalId, setProfileModalId] = useState<string | null>(null);
 
   // Quick Create Wizard Modal
   const [isWizardOpen, setIsWizardOpen] = useState(false);
@@ -287,6 +288,13 @@ export const DataIngestionView: React.FC = () => {
     <div className="p-6 space-y-6 max-w-7xl mx-auto overflow-y-auto h-full text-[#2C2C2C]">
       {/* Celebratory Left & Right Confetti Blast on Verification Success */}
       <ConfettiBlast triggerKey={confettiTriggerKey} />
+
+      {/* Customer Profile Pop-Up Modal */}
+      <CustomerProfileModal
+        isOpen={Boolean(profileModalId)}
+        profileId={profileModalId}
+        onClose={() => setProfileModalId(null)}
+      />
 
       {/* Guided Quick-Create Modal */}
       <GuidedIngestionSetupWizard
@@ -838,10 +846,7 @@ export const DataIngestionView: React.FC = () => {
                     {completionSummary.profileId && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setSelectedProfileId(completionSummary.profileId!);
-                          setActiveTab('profiles');
-                        }}
+                        onClick={() => setProfileModalId(completionSummary.profileId!)}
                         className="px-4 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] text-white font-bold text-xs rounded-lg shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
                       >
                         <span>Inspect Customer Profile</span>

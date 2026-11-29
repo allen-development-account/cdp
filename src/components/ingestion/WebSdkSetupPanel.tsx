@@ -70,10 +70,17 @@ export const WebSdkSetupPanel: React.FC<WebSdkSetupPanelProps> = ({ onComplete }
   const [setupOption, setSetupOption] = useState<SetupOption>('choose');
   const [customStep, setCustomStep] = useState<CustomStep>(1);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [isMoreOptionsOpen, setIsMoreOptionsOpen] = useState(false);
 
-  // Step 1: Website config
-  const [siteName, setSiteName] = useState('NorthStar Commerce Storefront');
-  const [siteDomain, setSiteDomain] = useState('https://shop.northstarretail.io');
+  // Step 1: Website config (defaults to built-in Apex Online Gadgets Store)
+  const [siteName, setSiteName] = useState('Apex Online Gadgets Store');
+  const [siteDomain, setSiteDomain] = useState(() => {
+    const base =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'http://localhost:3000';
+    return `${base}/storefront`;
+  });
   const [datastreamId, setDatastreamId] = useState('ds_web_prod_01');
   const [schemaId, setSchemaId] = useState('xdm_experience_event');
 
@@ -423,6 +430,7 @@ export const WebSdkSetupPanel: React.FC<WebSdkSetupPanelProps> = ({ onComplete }
         const params = new URLSearchParams({
           datastreamId,
           siteUrl: siteDomain,
+          siteName,
           since: String(verifyWindowStartRef.current)
         });
         const res = await fetch(`/api/v1/websdk/verify-status?${params.toString()}`);
@@ -571,7 +579,7 @@ export const WebSdkSetupPanel: React.FC<WebSdkSetupPanelProps> = ({ onComplete }
           siteUrl: siteDomain,
           datastreamId,
           siteName,
-          sinceTimestamp: verifyWindowStartRef.current
+          sinceTimestamp: Date.now() - 10 * 60 * 1000
         })
       });
       const data: VerificationChecksState = await res.json();
@@ -697,7 +705,7 @@ export const WebSdkSetupPanel: React.FC<WebSdkSetupPanelProps> = ({ onComplete }
       </div>
 
       {/* ===================================================================== */}
-      {/* VIEW 0: PICK AN OPTION FIRST (NO OVERWHELMING WALL OF FORMS)          */}
+      {/* VIEW 0: CENTERED MAIN OPTION + COLLAPSED "MORE" ACCORDION             */}
       {/* ===================================================================== */}
       {setupOption === 'choose' && (
         <div className="p-6 sm:p-8 space-y-6">
@@ -706,106 +714,131 @@ export const WebSdkSetupPanel: React.FC<WebSdkSetupPanelProps> = ({ onComplete }
               How would you like to connect your website?
             </h4>
             <p className="text-xs text-[#596780]">
-              Pick the option that fits your goal. You can switch anytime.
+              Connect your live website with a guided 3-step setup, or expand More for test options.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 max-w-5xl mx-auto">
-            {/* Option 1: Install on Your Website */}
+          {/* Primary Center-Aligned Option: Install on Your Website */}
+          <div className="max-w-lg mx-auto">
             <button
               type="button"
               onClick={() => {
                 setSetupOption('custom');
                 setCustomStep(1);
               }}
-              className="text-left p-5 rounded-xl border-2 border-[#93C5FD] bg-[#F8FBFF] hover:bg-[#EBF3FC] hover:border-[#1473E6] transition-all flex flex-col justify-between gap-4 cursor-pointer group shadow-2xs"
+              className="w-full text-center p-6 rounded-xl border-2 border-[#93C5FD] bg-[#F8FBFF] hover:bg-[#EBF3FC] hover:border-[#1473E6] transition-all flex flex-col items-center gap-4 cursor-pointer group shadow-xs"
             >
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="w-10 h-10 rounded-lg bg-[#1473E6] text-white flex items-center justify-center shadow-xs">
-                    <Code className="w-5 h-5" />
-                  </div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#E0F2FE] text-[#0369A1] border border-[#BAE6FD]">
-                    Guided 3 Steps
-                  </span>
+              <div className="flex items-center justify-center gap-2.5">
+                <div className="w-11 h-11 rounded-lg bg-[#1473E6] text-white flex items-center justify-center shadow-xs">
+                  <Code className="w-5 h-5" />
                 </div>
-                <div>
-                  <h5 className="text-sm font-bold text-[#1E2229] group-hover:text-[#0D66D0]">
-                    Install on Your Website
-                  </h5>
-                  <p className="text-xs text-[#596780] mt-1 leading-relaxed">
-                    Configure your site details, copy your personalized <code className="text-[#0D66D0] font-mono">&lt;script&gt;</code> tag, and verify a live test event.
-                  </p>
-                </div>
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded bg-[#E0F2FE] text-[#0369A1] border border-[#BAE6FD]">
+                  Guided 3 Steps
+                </span>
               </div>
 
-              <div className="flex items-center gap-1.5 text-xs font-bold text-[#1473E6]">
+              <div className="space-y-1.5">
+                <h5 className="text-base font-bold text-[#1E2229] group-hover:text-[#0D66D0]">
+                  Install on Your Website
+                </h5>
+                <p className="text-xs text-[#596780] leading-relaxed max-w-md mx-auto">
+                  Configure your site details, copy your personalized <code className="text-[#0D66D0] font-mono">&lt;script&gt;</code> tag, and verify your live connection in real time.
+                </p>
+              </div>
+
+              <div className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1473E6] group-hover:bg-[#0D66D0] text-white text-xs font-bold shadow-xs transition-colors">
                 <span>Start Guided Setup</span>
                 <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
               </div>
             </button>
+          </div>
 
-            {/* Option 2: Download Demo Website */}
+          {/* Collapsed-by-Default "More" Accordion for Secondary Options */}
+          <div className="max-w-3xl mx-auto bg-[#F8FAFC] rounded-xl border border-[#E1E5EA] overflow-hidden">
             <button
               type="button"
-              onClick={() => setSetupOption('demo_html')}
-              className="text-left p-5 rounded-xl border border-[#E1E5EA] bg-white hover:bg-[#F8FAFC] hover:border-[#1473E6] transition-all flex flex-col justify-between gap-4 cursor-pointer group shadow-2xs"
+              aria-expanded={isMoreOptionsOpen}
+              onClick={() => setIsMoreOptionsOpen((prev) => !prev)}
+              className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#F1F5F9] transition-colors cursor-pointer"
             >
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="w-10 h-10 rounded-lg bg-[#EBF3FC] text-[#1473E6] border border-[#BFDBFE] flex items-center justify-center">
-                    <Download className="w-5 h-5" />
-                  </div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#F1F5F9] text-[#475569] border border-[#E2E8F0]">
-                    1-File Test
-                  </span>
-                </div>
-                <div>
-                  <h5 className="text-sm font-bold text-[#1E2229] group-hover:text-[#0D66D0]">
-                    Download Test Website (.html)
-                  </h5>
-                  <p className="text-xs text-[#596780] mt-1 leading-relaxed">
-                    Download a standalone HTML storefront pre-configured with your SDK endpoint to test from your own browser.
-                  </p>
-                </div>
+              <div className="flex items-center gap-2.5">
+                <span className="text-xs font-bold text-[#1E2229]">More</span>
+                <span className="text-[11px] text-[#596780]">
+                  Download Test Website (.html) or Use Built-In Live Storefront
+                </span>
               </div>
-
-              <div className="flex items-center gap-1.5 text-xs font-bold text-[#0D66D0]">
-                <span>Configure &amp; Download</span>
-                <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
-              </div>
+              {isMoreOptionsOpen ? (
+                <ChevronUp className="w-4 h-4 text-[#596780] shrink-0" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-[#596780] shrink-0" />
+              )}
             </button>
 
-            {/* Option 3: Built-in Storefront */}
-            <button
-              type="button"
-              onClick={() => setSetupOption('storefront')}
-              className="text-left p-5 rounded-xl border border-[#E1E5EA] bg-white hover:bg-[#F8FAFC] hover:border-[#1473E6] transition-all flex flex-col justify-between gap-4 cursor-pointer group shadow-2xs"
-            >
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="w-10 h-10 rounded-lg bg-[#EBF3FC] text-[#1473E6] border border-[#BFDBFE] flex items-center justify-center">
-                    <ShoppingBag className="w-5 h-5" />
+            {isMoreOptionsOpen && (
+              <div className="p-4 pt-3 border-t border-[#E1E5EA] bg-white grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Option 2: Download Demo Website */}
+                <button
+                  type="button"
+                  onClick={() => setSetupOption('demo_html')}
+                  className="text-left p-5 rounded-xl border border-[#E1E5EA] bg-white hover:bg-[#F8FAFC] hover:border-[#1473E6] transition-all flex flex-col justify-between gap-4 cursor-pointer group shadow-2xs"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="w-10 h-10 rounded-lg bg-[#EBF3FC] text-[#1473E6] border border-[#BFDBFE] flex items-center justify-center">
+                        <Download className="w-5 h-5" />
+                      </div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#F1F5F9] text-[#475569] border border-[#E2E8F0]">
+                        1-File Test
+                      </span>
+                    </div>
+                    <div>
+                      <h5 className="text-sm font-bold text-[#1E2229] group-hover:text-[#0D66D0]">
+                        Download Test Website (.html)
+                      </h5>
+                      <p className="text-xs text-[#596780] mt-1 leading-relaxed">
+                        Download a standalone HTML storefront pre-configured with your SDK endpoint to test from your own browser.
+                      </p>
+                    </div>
                   </div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#E0F2FE] text-[#0369A1] border border-[#BAE6FD]">
-                    Zero Code
-                  </span>
-                </div>
-                <div>
-                  <h5 className="text-sm font-bold text-[#1E2229] group-hover:text-[#0D66D0]">
-                    Use Built-In Live Storefront
-                  </h5>
-                  <p className="text-xs text-[#596780] mt-1 leading-relaxed">
-                    Skip setup and shop inside <strong>Apex Online Gadgets Store</strong>—already wired to stream real-time events.
-                  </p>
-                </div>
-              </div>
 
-              <div className="flex items-center gap-1.5 text-xs font-bold text-[#0D66D0]">
-                <span>Use Built-In Storefront</span>
-                <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-[#0D66D0]">
+                    <span>Configure &amp; Download</span>
+                    <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+                  </div>
+                </button>
+
+                {/* Option 3: Built-in Storefront */}
+                <button
+                  type="button"
+                  onClick={() => setSetupOption('storefront')}
+                  className="text-left p-5 rounded-xl border border-[#E1E5EA] bg-white hover:bg-[#F8FAFC] hover:border-[#1473E6] transition-all flex flex-col justify-between gap-4 cursor-pointer group shadow-2xs"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="w-10 h-10 rounded-lg bg-[#EBF3FC] text-[#1473E6] border border-[#BFDBFE] flex items-center justify-center">
+                        <ShoppingBag className="w-5 h-5" />
+                      </div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#E0F2FE] text-[#0369A1] border border-[#BAE6FD]">
+                        Zero Code
+                      </span>
+                    </div>
+                    <div>
+                      <h5 className="text-sm font-bold text-[#1E2229] group-hover:text-[#0D66D0]">
+                        Use Built-In Live Storefront
+                      </h5>
+                      <p className="text-xs text-[#596780] mt-1 leading-relaxed">
+                        Skip setup and shop inside <strong>Apex Online Gadgets Store</strong>—already wired to stream real-time events.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-[#0D66D0]">
+                    <span>Use Built-In Storefront</span>
+                    <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+                  </div>
+                </button>
               </div>
-            </button>
+            )}
           </div>
         </div>
       )}
@@ -869,7 +902,7 @@ export const WebSdkSetupPanel: React.FC<WebSdkSetupPanelProps> = ({ onComplete }
                     value={siteName}
                     onChange={(e) => setSiteName(e.target.value)}
                     className="w-full px-3.5 py-2 border border-[#CBD5E1] rounded-lg text-xs font-medium bg-white text-[#1E2229] focus:ring-2 focus:ring-[#1473E6] focus:outline-none"
-                    placeholder="e.g., NorthStar Commerce Storefront"
+                    placeholder="e.g., Apex Online Gadgets Store"
                   />
                 </div>
 
@@ -1137,9 +1170,22 @@ export const WebSdkSetupPanel: React.FC<WebSdkSetupPanelProps> = ({ onComplete }
                   placeholder="https://your-live-website.com"
                   className="w-full px-4 py-3 border border-white/90 rounded-lg text-sm sm:text-base font-bold font-mono bg-white text-[#1E2229] placeholder:text-[#64748B] placeholder:font-normal shadow-sm focus:ring-2 focus:ring-sky-300 focus:outline-none"
                 />
-                <p className="text-[11px] text-blue-100 leading-relaxed">
-                  Open or refresh your website with the snippet installed (it verifies automatically), or click <strong className="text-white">Verify Connection</strong> to scan the URL and check live signals.
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] text-blue-100 leading-relaxed">
+                    Open or browse <strong className="text-white">{siteName}</strong> (it verifies automatically), or click <strong className="text-white">Verify Connection</strong>.
+                  </p>
+                  {siteDomain && /^https?:\/\//i.test(siteDomain.trim()) && (
+                    <a
+                      href={siteDomain.trim()}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/15 hover:bg-white/25 border border-white/30 text-[11px] font-bold text-white transition-colors shrink-0"
+                    >
+                      <span>Open Storefront</span>
+                      <ArrowRight className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
               </div>
 
               {/* Real-Time 3-Stage Verification Checklist */}

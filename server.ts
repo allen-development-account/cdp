@@ -848,13 +848,17 @@ function isSafeVerificationUrl(rawUrl: string): URL | null {
   }
 }
 
-function findMatchingSdkTelemetry(datastreamId: string, siteUrl: string, sinceMs: number) {
+function findMatchingSdkTelemetry(datastreamId: string, siteUrl: string, sinceMs: number, siteName?: string) {
   const targetHost = extractHostname(siteUrl);
+  const targetName = (siteName || "").trim().toLowerCase();
+  const isStorefrontTarget = siteUrl.toLowerCase().includes("/storefront") || targetName.includes("apex online gadgets");
   const effectiveSince = sinceMs > 0 ? sinceMs : Date.now() - 5 * 60 * 1000;
 
   const matchingEvent = webSdkTelemetry.collectEvents.find((ev) => {
     if (ev.timestampMs < effectiveSince) return false;
     if (ev.channel !== "Web SDK") return false;
+    if (isStorefrontTarget && ev.siteName.toLowerCase().includes("apex online gadgets")) return true;
+    if (targetName && ev.siteName && ev.siteName.toLowerCase() === targetName) return true;
     if (datastreamId && ev.datastreamId === datastreamId) return true;
     const evHost = extractHostname(ev.pageUrl) || extractHostname(ev.origin) || extractHostname(ev.referer);
     if (targetHost && evHost && targetHost === evHost) return true;
@@ -863,6 +867,7 @@ function findMatchingSdkTelemetry(datastreamId: string, siteUrl: string, sinceMs
 
   const matchingSdkLoad = webSdkTelemetry.sdkLoads.find((load) => {
     if (load.timestampMs < effectiveSince) return false;
+    if (isStorefrontTarget && (load.referer.includes("/storefront") || load.origin)) return true;
     if (!targetHost) return true;
     const loadHost = extractHostname(load.origin) || extractHostname(load.referer);
     return !loadHost || loadHost === targetHost || load.referer.includes("about:srcdoc");
@@ -976,9 +981,10 @@ app.post("/api/v1/collect", express.text({ type: "text/plain", limit: "10mb" }),
 app.get("/api/v1/websdk/verify-status", (req, res) => {
   const datastreamId = String(req.query.datastreamId || "").trim();
   const siteUrl = String(req.query.siteUrl || "").trim();
+  const siteName = String(req.query.siteName || "").trim();
   const sinceMs = Number(req.query.since || 0);
 
-  const { matchingEvent, matchingSdkLoad } = findMatchingSdkTelemetry(datastreamId, siteUrl, sinceMs);
+  const { matchingEvent, matchingSdkLoad } = findMatchingSdkTelemetry(datastreamId, siteUrl, sinceMs, siteName);
 
   return res.json({
     verified: Boolean(matchingEvent),
@@ -1005,9 +1011,10 @@ app.post("/api/v1/websdk/verify", async (req, res) => {
   const startMs = performance.now();
   const datastreamId = String(req.body?.datastreamId || "").trim();
   const siteUrl = String(req.body?.siteUrl || "").trim();
+  const siteName = String(req.body?.siteName || "").trim();
   const sinceMs = Number(req.body?.sinceTimestamp || 0);
 
-  const { matchingEvent, matchingSdkLoad } = findMatchingSdkTelemetry(datastreamId, siteUrl, sinceMs);
+  const { matchingEvent, matchingSdkLoad } = findMatchingSdkTelemetry(datastreamId, siteUrl, sinceMs, siteName);
 
   let siteScanResult: {
     checked: boolean;

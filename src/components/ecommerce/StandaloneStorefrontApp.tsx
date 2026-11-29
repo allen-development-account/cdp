@@ -261,6 +261,27 @@ export const StandaloneStorefrontApp: React.FC = () => {
     document.title = 'Apex Online Gadgets Store';
     document.body.classList.remove('overflow-hidden');
     document.body.classList.add('overflow-y-auto', 'bg-[#F8FAFC]');
+    // Register real /api/v1/sdk.js script load telemetry for Apex Online Gadgets Store
+    const w = window as any;
+    if (!w.xlr8 || !w.xlr8.loaded) {
+      w.xlr8 = w.xlr8 || function (...args: any[]) {
+        (w.xlr8.q = w.xlr8.q || []).push(args);
+      };
+      w.xlr8('init', {
+        datastreamId: 'ds_web_prod_01',
+        siteName: 'Apex Online Gadgets Store',
+        autoPageView: false,
+        autoCommerce: false,
+        autoIdentifyForms: false,
+        autoAbandonment: false
+      });
+      if (!document.querySelector('script[src*="/api/v1/sdk.js"]')) {
+        const script = document.createElement('script');
+        script.src = '/api/v1/sdk.js';
+        script.async = true;
+        document.head.appendChild(script);
+      }
+    }
     return () => {
       document.body.classList.add('overflow-hidden');
       document.body.classList.remove('overflow-y-auto', 'bg-[#F8FAFC]');
@@ -277,6 +298,7 @@ export const StandaloneStorefrontApp: React.FC = () => {
       timestamp: new Date().toISOString(),
       channel: 'Web SDK',
       schemaId: 'xdm_experience_event',
+      datastreamId: 'ds_web_prod_01',
       event_name: eventType,
       anon_cookie_id: ecid,
       ...(emailToSend ? { customer_email: emailToSend } : {}),
@@ -369,6 +391,7 @@ export const StandaloneStorefrontApp: React.FC = () => {
         timestamp: new Date().toISOString(),
         channel: 'Web SDK',
         schemaId: 'xdm_experience_event',
+        datastreamId: 'ds_web_prod_01',
         event_name: 'CartAbandoned',
         anon_cookie_id: ecid,
         ...(shopperEmail ? { customer_email: shopperEmail } : {}),

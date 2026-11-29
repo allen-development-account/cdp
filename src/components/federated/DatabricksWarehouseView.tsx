@@ -80,6 +80,7 @@ export const DatabricksWarehouseView: React.FC = () => {
   } = useCDP();
 
   const [activeStep, setActiveStep] = useState<LakehouseStep>('overview');
+  const [showExploreCards, setShowExploreCards] = useState(false);
   const [showSyncHistory, setShowSyncHistory] = useState(false);
 
   const [sqlInput, setSqlInput] = useState<string>(PRESET_QUERIES[0].sql);
@@ -383,95 +384,109 @@ export const DatabricksWarehouseView: React.FC = () => {
             </div>
           </div>
 
-          {/* What would you like to do? — 3 Clean Guided Cards */}
+          {/* What would you like to do? — Collapsed-by-Default Accordion */}
           <div className="bg-white rounded-xl border border-[#93C5FD] shadow-2xs overflow-hidden">
-            <div className="bg-gradient-to-r from-[#051636] via-[#0A2B60] to-[#10428E] text-white px-6 py-4 border-b border-[#071E47] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <button
+              type="button"
+              aria-expanded={showExploreCards}
+              onClick={() => setShowExploreCards((prev) => !prev)}
+              className="w-full text-left bg-gradient-to-r from-[#051636] via-[#0A2B60] to-[#10428E] hover:brightness-110 text-white px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 transition-all cursor-pointer"
+            >
               <div>
                 <h2 className="text-sm font-bold text-white">What would you like to explore in your Lakehouse?</h2>
                 <p className="text-xs text-blue-100 mt-0.5">
                   Pick a task below so only the tools you need appear on screen.
                 </p>
               </div>
-              <span className="text-xs text-blue-100 font-medium shrink-0">
-                {totalEvents === 0 ? 'Tip: Sync or stream sample data first' : `${totalEvents.toLocaleString()} events ready to query`}
-              </span>
-            </div>
+              <div className="flex items-center gap-2.5 shrink-0 self-start sm:self-center">
+                <span className="text-xs text-blue-100 font-medium">
+                  {totalEvents === 0 ? 'Tip: Sync or stream sample data first' : `${totalEvents.toLocaleString()} events ready to query`}
+                </span>
+                {showExploreCards ? (
+                  <ChevronDown className="w-4 h-4 text-white" />
+                ) : (
+                  <ChevronRight className="w-4 h-4 text-white" />
+                )}
+              </div>
+            </button>
 
-            <div className="p-6 grid grid-cols-1 md:grid-cols-3 gap-5">
-              {/* Option A: Populate Data */}
-              <div className="rounded-xl border border-[#E1E5EA] bg-[#FFFFFF] flex flex-col justify-between overflow-hidden">
-                <div className="bg-gradient-to-r from-[#1473E6] via-[#0F58B8] to-[#0A3D82] px-5 py-3.5 text-white">
-                  <p className="text-[11px] font-semibold text-blue-100">Option 1 · Populate Data</p>
-                  <h3 className="text-sm font-bold text-white mt-0.5">Sync or Stream Live Events</h3>
+            {showExploreCards && (
+              <div className="p-6 border-t border-[#071E47] grid grid-cols-1 md:grid-cols-3 gap-5">
+                {/* Option A: Populate Data */}
+                <div className="rounded-xl border border-[#E1E5EA] bg-[#FFFFFF] flex flex-col justify-between overflow-hidden">
+                  <div className="bg-gradient-to-r from-[#1473E6] via-[#0F58B8] to-[#0A3D82] px-5 py-3.5 text-white">
+                    <p className="text-[11px] font-semibold text-blue-100">Option 1 · Populate Data</p>
+                    <h3 className="text-sm font-bold text-white mt-0.5">Sync or Stream Live Events</h3>
+                  </div>
+                  <div className="p-5 flex-1 flex flex-col justify-between space-y-5">
+                    <p className="text-xs text-[#475569] leading-relaxed">
+                      Populate Bronze, Silver, and Gold tables immediately from your existing CDP profiles, or open the storefront to stream live shopping actions.
+                    </p>
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        onClick={handleSyncAll}
+                        disabled={isSyncing}
+                        className="w-full px-4 py-2 bg-[#1473E6] hover:bg-[#0D66D0] text-white text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                        <span>{isSyncing ? 'Syncing Snapshot...' : 'Sync CDP Snapshot Now'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('ecommerce_store')}
+                        className="w-full px-4 py-2 bg-white hover:bg-[#F8FAFC] text-[#0D66D0] border border-[#BFDBFE] text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                      >
+                        <ShoppingBag className="w-3.5 h-3.5" />
+                        <span>Open Live Storefront</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
-                <div className="p-5 flex-1 flex flex-col justify-between space-y-5">
-                  <p className="text-xs text-[#475569] leading-relaxed">
-                    Populate Bronze, Silver, and Gold tables immediately from your existing CDP profiles, or open the storefront to stream live shopping actions.
-                  </p>
-                  <div className="space-y-2">
+
+                {/* Option B: Browse Tables */}
+                <div className="rounded-xl border border-[#E1E5EA] bg-[#FFFFFF] flex flex-col justify-between overflow-hidden">
+                  <div className="bg-gradient-to-r from-[#1473E6] via-[#0F58B8] to-[#0A3D82] px-5 py-3.5 text-white">
+                    <p className="text-[11px] font-semibold text-blue-100">Option 2 · Inspect Structure</p>
+                    <h3 className="text-sm font-bold text-white mt-0.5">Browse Tables &amp; Columns</h3>
+                  </div>
+                  <div className="p-5 flex-1 flex flex-col justify-between space-y-5">
+                    <p className="text-xs text-[#475569] leading-relaxed">
+                      View how raw events flow through Bronze, Silver, and Gold Delta layers and inspect each table&apos;s column types before running queries.
+                    </p>
                     <button
                       type="button"
-                      onClick={handleSyncAll}
-                      disabled={isSyncing}
-                      className="w-full px-4 py-2 bg-[#1473E6] hover:bg-[#0D66D0] text-white text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                      onClick={() => setActiveStep('tables')}
+                      className="w-full px-4 py-2 bg-[#F8FAFC] hover:bg-[#EBF3FC] text-[#0D66D0] border border-[#BFDBFE] text-xs font-semibold rounded-lg transition-colors flex items-center justify-between whitespace-nowrap cursor-pointer"
                     >
-                      <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                      <span>{isSyncing ? 'Syncing Snapshot...' : 'Sync CDP Snapshot Now'}</span>
+                      <span>View {tables.length} Delta Tables</span>
+                      <ArrowRight className="w-4 h-4" />
                     </button>
+                  </div>
+                </div>
+
+                {/* Option C: Run SQL */}
+                <div className="rounded-xl border border-[#E1E5EA] bg-[#FFFFFF] flex flex-col justify-between overflow-hidden">
+                  <div className="bg-gradient-to-r from-[#1473E6] via-[#0F58B8] to-[#0A3D82] px-5 py-3.5 text-white">
+                    <p className="text-[11px] font-semibold text-blue-100">Option 3 · Analyze Data</p>
+                    <h3 className="text-sm font-bold text-white mt-0.5">Run Delta SQL Queries</h3>
+                  </div>
+                  <div className="p-5 flex-1 flex flex-col justify-between space-y-5">
+                    <p className="text-xs text-[#475569] leading-relaxed">
+                      Use one-click starter queries or write custom SQL to inspect customer events, cart abandonments, and export results to CSV.
+                    </p>
                     <button
                       type="button"
-                      onClick={() => setActiveTab('ecommerce_store')}
-                      className="w-full px-4 py-2 bg-white hover:bg-[#F8FAFC] text-[#0D66D0] border border-[#BFDBFE] text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                      onClick={() => setActiveStep('sql')}
+                      className="w-full px-4 py-2 bg-[#F8FAFC] hover:bg-[#EBF3FC] text-[#0D66D0] border border-[#BFDBFE] text-xs font-semibold rounded-lg transition-colors flex items-center justify-between whitespace-nowrap cursor-pointer"
                     >
-                      <ShoppingBag className="w-3.5 h-3.5" />
-                      <span>Open Live Storefront</span>
+                      <span>Open SQL Query Runner</span>
+                      <ArrowRight className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
               </div>
-
-              {/* Option B: Browse Tables */}
-              <div className="rounded-xl border border-[#E1E5EA] bg-[#FFFFFF] flex flex-col justify-between overflow-hidden">
-                <div className="bg-gradient-to-r from-[#1473E6] via-[#0F58B8] to-[#0A3D82] px-5 py-3.5 text-white">
-                  <p className="text-[11px] font-semibold text-blue-100">Option 2 · Inspect Structure</p>
-                  <h3 className="text-sm font-bold text-white mt-0.5">Browse Tables &amp; Columns</h3>
-                </div>
-                <div className="p-5 flex-1 flex flex-col justify-between space-y-5">
-                  <p className="text-xs text-[#475569] leading-relaxed">
-                    View how raw events flow through Bronze, Silver, and Gold Delta layers and inspect each table&apos;s column types before running queries.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setActiveStep('tables')}
-                    className="w-full px-4 py-2 bg-[#F8FAFC] hover:bg-[#EBF3FC] text-[#0D66D0] border border-[#BFDBFE] text-xs font-semibold rounded-lg transition-colors flex items-center justify-between whitespace-nowrap cursor-pointer"
-                  >
-                    <span>View {tables.length} Delta Tables</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              {/* Option C: Run SQL */}
-              <div className="rounded-xl border border-[#E1E5EA] bg-[#FFFFFF] flex flex-col justify-between overflow-hidden">
-                <div className="bg-gradient-to-r from-[#1473E6] via-[#0F58B8] to-[#0A3D82] px-5 py-3.5 text-white">
-                  <p className="text-[11px] font-semibold text-blue-100">Option 3 · Analyze Data</p>
-                  <h3 className="text-sm font-bold text-white mt-0.5">Run Delta SQL Queries</h3>
-                </div>
-                <div className="p-5 flex-1 flex flex-col justify-between space-y-5">
-                  <p className="text-xs text-[#475569] leading-relaxed">
-                    Use one-click starter queries or write custom SQL to inspect customer events, cart abandonments, and export results to CSV.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setActiveStep('sql')}
-                    className="w-full px-4 py-2 bg-[#F8FAFC] hover:bg-[#EBF3FC] text-[#0D66D0] border border-[#BFDBFE] text-xs font-semibold rounded-lg transition-colors flex items-center justify-between whitespace-nowrap cursor-pointer"
-                  >
-                    <span>Open SQL Query Runner</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            </div>
+            )}
           </div>
 
           {/* Collapsed-by-Default Sync Activity Accordion */}
