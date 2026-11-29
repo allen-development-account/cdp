@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useCDP } from '../../context/CDPContext';
 import { PageBackButton } from '../common/PageBackButton';
+import { LiveEventsFeedCard } from '../ecommerce/LiveEventsFeedCard';
 import { DatabricksQueryResult } from '../../types/cdp';
 import {
   Database,
@@ -349,40 +350,43 @@ export const DatabricksWarehouseView: React.FC = () => {
       {/* ===================================================================== */}
       {activeStep === 'overview' && (
         <div className="space-y-6">
-          {/* Clean Single-Row Summary Bar */}
-          <div className="bg-white rounded-xl border border-[#E1E5EA] shadow-2xs grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-[#E1E5EA]">
+          {/* Gradient Single-Row Summary Bar */}
+          <div className="bg-gradient-to-r from-[#1473E6] via-[#0F58B8] to-[#0A3D82] text-white rounded-xl border border-[#0A3D82] shadow-sm grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-white/20">
             <div className="p-5">
-              <p className="text-xs font-semibold text-[#596780]">Bronze Stream Rows</p>
-              <p className="text-2xl font-mono font-bold text-[#1473E6] mt-1 tabular-nums">
+              <p className="text-xs font-semibold text-white">Bronze Stream Rows</p>
+              <p className="text-2xl font-mono font-bold text-white mt-1 tabular-nums">
                 {totalEvents.toLocaleString()}
               </p>
-              <p className="text-[11px] text-[#64748B] mt-0.5">Raw storefront events</p>
+              <p className="text-[11px] text-white/85 mt-0.5">Raw storefront events</p>
             </div>
 
             <div className="p-5">
-              <p className="text-xs font-semibold text-[#596780]">Silver Unified Profiles</p>
-              <p className="text-2xl font-mono font-bold text-[#0284C7] mt-1 tabular-nums">
+              <p className="text-xs font-semibold text-white">Silver Unified Profiles</p>
+              <p className="text-2xl font-mono font-bold text-white mt-1 tabular-nums">
                 {totalProfiles.toLocaleString()}
               </p>
-              <p className="text-[11px] text-[#64748B] mt-0.5">Identity-stitched customers</p>
+              <p className="text-[11px] text-white/85 mt-0.5">Identity-stitched customers</p>
             </div>
 
             <div className="p-5">
-              <p className="text-xs font-semibold text-[#596780]">Abandoned Cart Events</p>
-              <p className="text-2xl font-mono font-bold text-[#0A3D82] mt-1 tabular-nums">
+              <p className="text-xs font-semibold text-white">Abandoned Cart Events</p>
+              <p className="text-2xl font-mono font-bold text-white mt-1 tabular-nums">
                 {totalAbandoned.toLocaleString()}
               </p>
-              <p className="text-[11px] text-[#64748B] mt-0.5">Tracked in Gold funnel mart</p>
+              <p className="text-[11px] text-white/85 mt-0.5">Tracked in Gold funnel mart</p>
             </div>
 
             <div className="p-5">
-              <p className="text-xs font-semibold text-[#596780]">Captured Order Revenue</p>
-              <p className="text-2xl font-mono font-bold text-[#0369A1] mt-1 tabular-nums">
+              <p className="text-xs font-semibold text-white">Captured Order Revenue</p>
+              <p className="text-2xl font-mono font-bold text-white mt-1 tabular-nums">
                 ${totalRevenue.toLocaleString()}
               </p>
-              <p className="text-[11px] text-[#64748B] mt-0.5">Verified purchase events</p>
+              <p className="text-[11px] text-white/85 mt-0.5">Verified purchase events</p>
             </div>
           </div>
+
+          {/* Live Events Logged to Real-Time CDP */}
+          <LiveEventsFeedCard />
 
           {/* What would you like to do? — Collapsed-by-Default Accordion */}
           <div className="bg-white rounded-xl border border-[#93C5FD] shadow-2xs overflow-hidden">
