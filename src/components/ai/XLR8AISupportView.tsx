@@ -30,22 +30,46 @@ interface ChatMessage {
   role: 'user' | 'assistant';
   text: string;
   image?: string; // base64 data url
+  imageMimeType?: string;
   imageName?: string;
   timestamp: string;
   model?: string;
+  isError?: boolean;
+  retryPrompt?: string;
+  retryImage?: string;
+  retryImageMime?: string;
+  retryImageName?: string;
   actionTabs?: Array<{ label: string; tab: string; icon?: string }>;
 }
 
+const QUICK_START_PROMPTS = [
+  {
+    title: 'Inspect DLQ & Stream Errors',
+    prompt: 'Review my current Dead Letter Queue (DLQ) errors and tell me how to fix and replay them.'
+  },
+  {
+    title: 'Fix XDM Identity Stitching',
+    prompt: 'Why might events fail primary identity stitching between ECID and Email, and how should my XDM schema be configured?'
+  },
+  {
+    title: 'Debug Databricks Gold Funnel',
+    prompt: 'Write a Delta SQL query to inspect high-value abandoned carts in gold_cart_abandonment_marts.'
+  }
+];
+
 export const XLR8AISupportView: React.FC = () => {
   const {
-    activeTab,
     setActiveTab,
     activeSandboxId,
     schemas,
+    datasets,
+    profiles,
     ingestionSources,
-    identities,
     audiences,
-    destinations
+    destinations,
+    dlq,
+    databricksStatus,
+    isLiveStreamConnected
   } = useCDP();
 
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
@@ -66,11 +90,14 @@ Whenever you encounter an issue or have questions, ask your question below — I
 
   const [inputText, setInputText] = useState('');
   const [attachedImage, setAttachedImage] = useState<string | null>(null);
+  const [attachedImageMime, setAttachedImageMime] = useState<string>('image/png');
   const [attachedImageName, setAttachedImageName] = useState<string>('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [copiedCodeId, setCopiedCodeId] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
   const [pasteSuccessNotice, setPasteSuccessNotice] = useState(false);
+  const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -80,6 +107,35 @@ Whenever you encounter an issue or have questions, ask your question below — I
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isLoading]);
+
+  const attachImageFile = (file: File, sourceLabel?: string) => {
+    if (!file.type.startsWith('image/')) {
+      setAttachmentNotice('Only image files (PNG, JPEG, WebP, GIF) can be attached for multimodal analysis.');
+      setTimeout(() => setAttachmentNotice(null), 4000);
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setAttachmentNotice('Image exceeds the 10 MB limit. Please attach a smaller screenshot.');
+      setTimeout(() => setAttachmentNotice(null), 4000);
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      if (event.target?.result) {
+        setAttachedImage(event.target.result as string);
+        setAttachedImageMime(file.type || 'image/png');
+        setAttachedImageName(
+          sourceLabel || file.name || `Screenshot_${new Date().toLocaleTimeString().replace(/:/g, '-')}.png`
+        );
+        setAttachmentNotice(null);
+        setPasteSuccessNotice(true);
+        setTimeout(() => setPasteSuccessNotice(false), 3000);
+        textareaRef.current?.focus();
+      }
+    };
+    reader.readAsDataURL(file);
+  };
 
   // Global paste handler so the user can paste a screenshot anywhere on the page
   useEffect(() => {
@@ -92,17 +148,7 @@ Whenever you encounter an issue or have questions, ask your question below — I
           const file = items[i].getAsFile();
           if (file) {
             e.preventDefault();
-            const reader = new FileReader();
-            reader.onload = (event) => {
-              if (event.target?.result) {
-                setAttachedImage(event.target.result as string);
-                setAttachedImageName(`Pasted_Screenshot_${new Date().toLocaleTimeString().replace(/:/g, '-')}.png`);
-                setPasteSuccessNotice(true);
-                setTimeout(() => setPasteSuccessNotice(false), 3000);
-                textareaRef.current?.focus();
-              }
-            };
-            reader.readAsDataURL(file);
+            attachImageFile(file, `Pasted_Screenshot_${new Date().toLocaleTimeString().replace(/:/g, '-')}.png`);
           }
           break;
         }
@@ -116,66 +162,95 @@ Whenever you encounter an issue or have questions, ask your question below — I
   // Handle file input upload
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file && file.type.startsWith('image/')) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        if (event.target?.result) {
-          setAttachedImage(event.target.result as string);
-          setAttachedImageName(file.name);
-          textareaRef.current?.focus();
-        }
-      };
-      reader.readAsDataURL(file);
+    if (file) {
+      attachImageFile(file);
     }
+    // Reset input so re-uploading the same filename still triggers onChange
+    e.target.value = '';
   };
 
   // Send message to server Gemini endpoint
-  const handleSendMessage = async () => {
-    if ((!inputText.trim() && !attachedImage) || isLoading) return;
+  const handleSendMessage = async (override?: {
+    text?: string;
+    image?: string;
+    imageMime?: string;
+    imageName?: string;
+    skipAddingUserMessage?: boolean;
+  }) => {
+    const currentInput = (override?.text ?? inputText).trim();
+    const currentImage = override?.image ?? attachedImage;
+    const currentImageMime = override?.imageMime ?? attachedImageMime;
+    const currentImageName = override?.imageName ?? attachedImageName;
 
-    const userMessageId = `user-${Date.now()}`;
-    const newUserMessage: ChatMessage = {
-      id: userMessageId,
-      role: 'user',
-      text: inputText.trim() || 'Please inspect this attached screenshot and troubleshoot the issue.',
-      image: attachedImage || undefined,
-      imageName: attachedImageName || undefined,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    };
+    if ((!currentInput && !currentImage) || isLoading) return;
 
-    setMessages((prev) => [...prev, newUserMessage]);
-    const currentInput = inputText;
-    const currentImage = attachedImage;
-    setInputText('');
-    setAttachedImage(null);
-    setAttachedImageName('');
+    const effectiveText =
+      currentInput || 'Please inspect this attached screenshot and troubleshoot the issue.';
+
+    if (!override?.skipAddingUserMessage) {
+      const userMessageId = `user-${Date.now()}`;
+      const newUserMessage: ChatMessage = {
+        id: userMessageId,
+        role: 'user',
+        text: effectiveText,
+        image: currentImage || undefined,
+        imageMimeType: currentImage ? currentImageMime : undefined,
+        imageName: currentImageName || undefined,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      };
+      setMessages((prev) => [...prev, newUserMessage]);
+    }
+
+    if (!override) {
+      setInputText('');
+      setAttachedImage(null);
+      setAttachedImageMime('image/png');
+      setAttachedImageName('');
+    }
     setIsLoading(true);
 
     try {
+      const cleanHistory = messages
+        .filter((m) => m.id !== 'msg-welcome' && m.id !== 'msg-reset' && !m.isError)
+        .map((m) => ({ role: m.role, text: m.text }));
+
+      const pendingDlq = dlq.filter((d) => d.status === 'PENDING');
+
       const response = await fetch('/api/support/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          message: currentInput,
+          message: effectiveText,
           imageBase64: currentImage,
-          imageMimeType: 'image/png',
-          history: messages.map((m) => ({ role: m.role, text: m.text })),
+          imageMimeType: currentImageMime || 'image/png',
+          history: cleanHistory,
           context: {
+            platform: 'XLR8 Realtime CDP',
             activeSandbox: activeSandboxId,
+            liveStreamConnected: isLiveStreamConnected,
             schemasCount: schemas.length,
+            datasetsCount: datasets.length,
+            profilesCount: profiles.length,
             sourcesCount: ingestionSources.length,
             audiencesCount: audiences.length,
             destinationsCount: destinations.length,
-            platform: 'XLR8 Realtime CDP'
+            dlqPendingCount: pendingDlq.length,
+            recentDlqErrors: pendingDlq.slice(0, 3).map((d) => ({
+              id: d.id,
+              errorCode: d.errorCode,
+              schemaId: d.schemaId,
+              errorMessage: d.errorMessage
+            })),
+            databricksMode: databricksStatus?.mode || 'local_lakehouse',
+            databricksEventsStreamed: databricksStatus?.totalEventsStreamed ?? 0
           }
         })
       });
 
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(`Server returned HTTP ${response.status}`);
+        throw new Error(data?.error || `Server returned HTTP ${response.status}`);
       }
-
-      const data = await response.json();
 
       // Extract recommended action tabs based on the AI response content
       const lowerReply = (data.reply || '').toLowerCase();
@@ -184,8 +259,11 @@ Whenever you encounter an issue or have questions, ask your question below — I
       if (lowerReply.includes('schema') || lowerReply.includes('xdm')) {
         detectedTabs.push({ label: 'Open Schemas (XDM)', tab: 'schemas' });
       }
-      if (lowerReply.includes('ingestion') || lowerReply.includes('stream') || lowerReply.includes('payload')) {
+      if (lowerReply.includes('ingestion') || lowerReply.includes('stream') || lowerReply.includes('dlq') || lowerReply.includes('dead letter')) {
         detectedTabs.push({ label: 'Check Data Ingestion', tab: 'ingestion' });
+      }
+      if (lowerReply.includes('databricks') || lowerReply.includes('lakehouse') || lowerReply.includes('delta sql')) {
+        detectedTabs.push({ label: 'Databricks Lakehouse', tab: 'databricks_warehouse' });
       }
       if (lowerReply.includes('identity') || lowerReply.includes('graph') || lowerReply.includes('ecid')) {
         detectedTabs.push({ label: 'Inspect Identity Graph', tab: 'identities' });
@@ -196,39 +274,38 @@ Whenever you encounter an issue or have questions, ask your question below — I
       if (lowerReply.includes('dule') || lowerReply.includes('governance') || lowerReply.includes('consent')) {
         detectedTabs.push({ label: 'DULE Governance', tab: 'governance' });
       }
+      if (lowerReply.includes('destination') || lowerReply.includes('webhook')) {
+        detectedTabs.push({ label: 'Destinations', tab: 'destinations' });
+      }
+      if (lowerReply.includes('audit')) {
+        detectedTabs.push({ label: 'Audit Logs', tab: 'audit_logs' });
+      }
 
       const assistantMessage: ChatMessage = {
         id: `assistant-${Date.now()}`,
         role: 'assistant',
-        text: data.reply || 'Analysis complete. Please check the recommendations above.',
+        text: data.reply || 'Analysis complete.',
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        model: data.model || 'xlr8-gemini-ai',
-        actionTabs: detectedTabs.length > 0 ? detectedTabs : undefined
+        model: data.model || 'gemini-4-hydrogen',
+        actionTabs: detectedTabs.length > 0 ? detectedTabs.slice(0, 4) : undefined
       };
 
       setMessages((prev) => [...prev, assistantMessage]);
     } catch (err: any) {
       console.error('Failed to communicate with support agent:', err);
-      // Fallback message
       const errorMessage: ChatMessage = {
         id: `assistant-err-${Date.now()}`,
         role: 'assistant',
-        text: `### ⚠️ Troubleshooting Assistance
+        isError: true,
+        retryPrompt: effectiveText,
+        retryImage: currentImage || undefined,
+        retryImageMime: currentImage ? currentImageMime : undefined,
+        retryImageName: currentImageName || undefined,
+        text: `### ⚠️ Unable to Complete AI Request
 
-I encountered a temporary connection issue reaching the Gemini service.
-
-**Direct Resolution Guidance for Your Query:**
-1. **Schema Validation Errors**: Navigate to **Schemas (XDM)** -> Select your schema -> Ensure required fields match the incoming payload types and **Primary Identity** is toggled ON.
-2. **Ingestion Stream Issues**: Go to **Data Ingestion & Streams** -> Review the **Dead Letter Queue (DLQ)** to examine rejected events.
-3. **Identity Graph Splits**: Open **Identity Graph** -> Verify namespace mapping for ECID and CRM ID.
-
-You can also re-paste your screenshot or retry your query.`,
+${err?.message || 'Unable to reach the Gemini support service.'}`,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        model: 'xlr8-local-fallback',
-        actionTabs: [
-          { label: 'Go to Schemas', tab: 'schemas' },
-          { label: 'Check Ingestion', tab: 'ingestion' }
-        ]
+        model: 'service-error'
       };
       setMessages((prev) => [...prev, errorMessage]);
     } finally {
@@ -263,56 +340,96 @@ Chat session cleared. You can paste a new screenshot with **Ctrl+V** (or **⌘+V
     ]);
   };
 
-  // Simple Markdown renderer for headings, lists, bold text, code blocks
-  const renderMarkdown = (content: string) => {
-    const lines = content.split('\n');
-    return lines.map((line, idx) => {
-      // Heading 3
-      if (line.startsWith('### ')) {
+  // Markdown renderer supporting fenced code blocks, headings, lists, bold text, inline code
+  const renderMarkdown = (content: string, messageId: string = 'msg') => {
+    const blocks = content.split(/(```[\s\S]*?```)/g);
+    return blocks.map((block, blockIdx) => {
+      if (block.startsWith('```') && block.endsWith('```')) {
+        const inner = block.slice(3, -3);
+        const firstNewline = inner.indexOf('\n');
+        const lang = firstNewline !== -1 ? inner.slice(0, firstNewline).trim() : 'code';
+        const codeText = (firstNewline !== -1 ? inner.slice(firstNewline + 1) : inner).trim();
+        const codeBlockId = `${messageId}-code-${blockIdx}`;
+
         return (
-          <h3 key={idx} className="text-sm font-bold text-[#1E1E1E] mt-3 mb-1.5 flex items-center space-x-1.5">
-            <span>{line.replace('### ', '')}</span>
-          </h3>
-        );
-      }
-      // Heading 2
-      if (line.startsWith('## ')) {
-        return (
-          <h2 key={idx} className="text-base font-bold text-[#1E1E1E] mt-4 mb-2">
-            {line.replace('## ', '')}
-          </h2>
-        );
-      }
-      // Bullet list item
-      if (line.trim().startsWith('- ') || line.trim().startsWith('* ')) {
-        const text = line.trim().substring(2);
-        return (
-          <li key={idx} className="text-xs text-[#2C2C2C] ml-4 list-disc leading-relaxed my-0.5">
-            {formatInlineText(text)}
-          </li>
-        );
-      }
-      // Numbered list item
-      const numMatch = line.trim().match(/^(\d+)\.\s+(.*)/);
-      if (numMatch) {
-        return (
-          <div key={idx} className="flex items-start space-x-2 my-1.5 text-xs text-[#2C2C2C]">
-            <span className="w-5 h-5 rounded-full bg-[#EBF3FC] text-[#1473E6] font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5 border border-[#C5DCFA]">
-              {numMatch[1]}
-            </span>
-            <span className="flex-1 leading-relaxed">{formatInlineText(numMatch[2])}</span>
+          <div
+            key={codeBlockId}
+            className="my-2.5 rounded-xl overflow-hidden border border-slate-700 bg-[#0F172A] text-slate-100 shadow-xs"
+          >
+            <div className="px-3 py-1.5 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between text-[10px] font-mono text-slate-300">
+              <span className="uppercase tracking-wider">{lang || 'snippet'}</span>
+              <button
+                type="button"
+                onClick={() => copyToClipboard(codeText, codeBlockId)}
+                className="inline-flex items-center space-x-1 text-sky-300 hover:text-white transition-colors cursor-pointer"
+              >
+                {copiedCodeId === codeBlockId ? (
+                  <>
+                    <Check className="w-3 h-3" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3 h-3" />
+                    <span>Copy</span>
+                  </>
+                )}
+              </button>
+            </div>
+            <pre className="p-3 text-[11px] font-mono overflow-x-auto leading-relaxed text-sky-100 select-text">
+              <code>{codeText}</code>
+            </pre>
           </div>
         );
       }
-      // Empty line
-      if (!line.trim()) {
-        return <div key={idx} className="h-1.5" />;
-      }
-      // Standard paragraph
+
+      const lines = block.split('\n');
       return (
-        <p key={idx} className="text-xs text-[#2C2C2C] leading-relaxed my-1">
-          {formatInlineText(line)}
-        </p>
+        <React.Fragment key={`${messageId}-txt-${blockIdx}`}>
+          {lines.map((line, idx) => {
+            if (line.startsWith('### ')) {
+              return (
+                <h3 key={idx} className="text-sm font-bold text-[#1E1E1E] mt-3 mb-1.5 flex items-center space-x-1.5">
+                  <span>{line.replace('### ', '')}</span>
+                </h3>
+              );
+            }
+            if (line.startsWith('## ')) {
+              return (
+                <h2 key={idx} className="text-base font-bold text-[#1E1E1E] mt-4 mb-2">
+                  {line.replace('## ', '')}
+                </h2>
+              );
+            }
+            if (line.trim().startsWith('- ') || line.trim().startsWith('* ')) {
+              const text = line.trim().substring(2);
+              return (
+                <li key={idx} className="text-xs text-[#2C2C2C] ml-4 list-disc leading-relaxed my-0.5">
+                  {formatInlineText(text)}
+                </li>
+              );
+            }
+            const numMatch = line.trim().match(/^(\d+)\.\s+(.*)/);
+            if (numMatch) {
+              return (
+                <div key={idx} className="flex items-start space-x-2 my-1.5 text-xs text-[#2C2C2C]">
+                  <span className="w-5 h-5 rounded-full bg-[#EBF3FC] text-[#1473E6] font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5 border border-[#C5DCFA]">
+                    {numMatch[1]}
+                  </span>
+                  <span className="flex-1 leading-relaxed">{formatInlineText(numMatch[2])}</span>
+                </div>
+              );
+            }
+            if (!line.trim()) {
+              return <div key={idx} className="h-1.5" />;
+            }
+            return (
+              <p key={idx} className="text-xs text-[#2C2C2C] leading-relaxed my-1">
+                {formatInlineText(line)}
+              </p>
+            );
+          })}
+        </React.Fragment>
       );
     });
   };
@@ -393,19 +510,65 @@ Chat session cleared. You can paste a new screenshot with **Ctrl+V** (or **⌘+V
       </div>
 
       {/* Main Chat Area */}
-      <div className="flex-1 flex overflow-hidden">
+      <div
+        className="flex-1 flex overflow-hidden relative"
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsDraggingOver(true);
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget === e.target) {
+            setIsDraggingOver(false);
+          }
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDraggingOver(false);
+          const file = e.dataTransfer?.files?.[0];
+          if (file) {
+            attachImageFile(file);
+          }
+        }}
+      >
+        {isDraggingOver && (
+          <div className="absolute inset-0 bg-[#1473E6]/10 border-2 border-dashed border-[#1473E6] z-30 flex items-center justify-center pointer-events-none">
+            <div className="bg-white px-5 py-3 rounded-xl shadow-lg border border-[#93C5FD] text-xs font-bold text-[#0D66D0] flex items-center space-x-2">
+              <ImageIcon className="w-4 h-4" />
+              <span>Drop screenshot here to attach</span>
+            </div>
+          </div>
+        )}
+
         {/* Centered Chat Thread */}
         <div className="flex-1 flex flex-col h-full bg-[#F8F9FA] overflow-hidden">
           {/* Messages Scrollable Container */}
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 flex flex-col">
-            {/* Paste Notification Banner */}
-            {pasteSuccessNotice && (
-              <div className="w-full max-w-3xl mx-auto mb-4 bg-[#E0F2FE] border border-[#BAE6FD] text-[#0369A1] px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between shadow-xs animate-in fade-in slide-in-from-top-2">
+            {/* Attachment / Validation Notice Banner */}
+            {(pasteSuccessNotice || attachmentNotice) && (
+              <div
+                className={`w-full max-w-3xl mx-auto mb-4 px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between shadow-xs ${
+                  attachmentNotice
+                    ? 'bg-[#FEF2F2] border border-[#FECACA] text-[#B91C1C]'
+                    : 'bg-[#E0F2FE] border border-[#BAE6FD] text-[#0369A1]'
+                }`}
+              >
                 <div className="flex items-center space-x-2">
-                  <CheckCircle2 className="w-4 h-4 text-[#0284C7]" />
-                  <span>Screenshot attached from clipboard! Type your question and hit Send.</span>
+                  {attachmentNotice ? (
+                    <AlertTriangle className="w-4 h-4 text-[#DC2626] shrink-0" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4 text-[#0284C7] shrink-0" />
+                  )}
+                  <span>
+                    {attachmentNotice || 'Screenshot attached! Type your question and hit Send.'}
+                  </span>
                 </div>
-                <button onClick={() => setPasteSuccessNotice(false)} className="text-[#0369A1] hover:text-[#0A3D82]">
+                <button
+                  onClick={() => {
+                    setPasteSuccessNotice(false);
+                    setAttachmentNotice(null);
+                  }}
+                  className="hover:opacity-75 cursor-pointer"
+                >
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -456,6 +619,25 @@ Chat session cleared. You can paste a new screenshot with **Ctrl+V** (or **⌘+V
                         </p>
                       </>
                     )}
+                  </div>
+
+                  {/* Quick-Start Diagnostic Prompts */}
+                  <div className="w-full pt-2 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-left">
+                    {QUICK_START_PROMPTS.map((item) => (
+                      <button
+                        key={item.title}
+                        type="button"
+                        onClick={() => handleSendMessage({ text: item.prompt })}
+                        className="p-3 rounded-xl bg-[#F8FAFC] hover:bg-[#EBF3FC] border border-[#E1E5EA] hover:border-[#93C5FD] transition-all cursor-pointer group"
+                      >
+                        <p className="text-xs font-bold text-[#1E2229] group-hover:text-[#0D66D0]">
+                          {item.title}
+                        </p>
+                        <p className="text-[11px] text-[#596780] mt-1 line-clamp-2 leading-snug">
+                          {item.prompt}
+                        </p>
+                      </button>
+                    ))}
                   </div>
                 </div>
               </div>
@@ -531,13 +713,36 @@ Chat session cleared. You can paste a new screenshot with **Ctrl+V** (or **⌘+V
                       )}
 
                       {/* Message Content */}
-                      <div className={msg.role === 'user' ? 'text-sm text-white' : 'space-y-1'}>
+                      <div className={msg.role === 'user' ? 'text-sm text-white select-text' : 'space-y-1 select-text'}>
                         {msg.role === 'user' ? (
                           <p className="whitespace-pre-wrap leading-relaxed">{msg.text}</p>
                         ) : (
-                          renderMarkdown(msg.text)
+                          renderMarkdown(msg.text, msg.id)
                         )}
                       </div>
+
+                      {/* Retry Button for Failed Calls */}
+                      {msg.isError && msg.retryPrompt && (
+                        <div className="mt-3 pt-2.5 border-t border-[#F2F4F7] flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSendMessage({
+                                text: msg.retryPrompt,
+                                image: msg.retryImage,
+                                imageMime: msg.retryImageMime,
+                                imageName: msg.retryImageName,
+                                skipAddingUserMessage: true
+                              })
+                            }
+                            disabled={isLoading}
+                            className="px-3 py-1.5 rounded-lg bg-[#1473E6] hover:bg-[#0D66D0] text-white text-xs font-semibold inline-flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            <span>Retry Request</span>
+                          </button>
+                        </div>
+                      )}
 
                       {/* Remediation Action Buttons */}
                       {msg.actionTabs && msg.actionTabs.length > 0 && (
@@ -614,6 +819,7 @@ Chat session cleared. You can paste a new screenshot with **Ctrl+V** (or **⌘+V
                 <button
                   onClick={() => {
                     setAttachedImage(null);
+                    setAttachedImageMime('image/png');
                     setAttachedImageName('');
                   }}
                   className="w-7 h-7 rounded-lg hover:bg-[#F2F4F7] text-[#262A33] hover:text-[#1E1E1E] flex items-center justify-center transition-colors cursor-pointer"
@@ -665,13 +871,14 @@ Chat session cleared. You can paste a new screenshot with **Ctrl+V** (or **⌘+V
                     </button>
 
                     <span className="text-[10px] text-[#475569] hidden md:inline">
-                      Tip: Press <kbd className="px-1.5 py-0.5 font-mono bg-[#F2F4F7] rounded border border-[#E1E5EA] text-[#1E2229]">Ctrl+V</kbd> anywhere to paste screenshot
+                      Tip: Press <kbd className="px-1.5 py-0.5 font-mono bg-[#F2F4F7] rounded border border-[#E1E5EA] text-[#1E2229]">Ctrl+V</kbd> anywhere or drag &amp; drop
                     </span>
                   </div>
 
                   {/* Send Pill Button */}
                   <button
-                    onClick={handleSendMessage}
+                    type="button"
+                    onClick={() => handleSendMessage()}
                     disabled={(!inputText.trim() && !attachedImage) || isLoading}
                     className={`px-4 py-1.5 rounded-full font-semibold text-xs flex items-center space-x-1.5 transition-all whitespace-nowrap ${
                       (inputText.trim() || attachedImage) && !isLoading

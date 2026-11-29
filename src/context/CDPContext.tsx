@@ -68,7 +68,8 @@ import { executeSql } from '../utils/sqlEngine';
 import {
   evaluateRule,
   evaluateAudience,
-  recomputeAllAudiencesAndProfiles
+  recomputeAllAudiencesAndProfiles,
+  recomputeAudiencesForSingleProfile
 } from '../utils/audienceEvaluator';
 import { CUSTOMER_AVATAR_PATHS } from '../utils/avatarResolver';
 
@@ -887,20 +888,82 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             } else if (data.type === 'stream:event') {
               if (data.profile) {
                 setProfiles(prev => {
-                  const exists = prev.some(p => p.id === data.profile.id);
-                  const nextProfiles = exists
-                    ? prev.map(p => p.id === data.profile.id ? data.profile : p)
-                    : [data.profile, ...prev];
+                  const existingProf = prev.find(p => p.id === data.profile.id);
+                  // Preserve any older cached events beyond the compact 25-event WebSocket slice
+                  const incomingEvents = data.profile.events || [];
+                  const mergedEvents = existingProf && existingProf.events
+                    ? [
+                        ...incomingEvents,
+                        ...existingProf.events.filter(
+                          ev => !incomingEvents.some((ie: any) => ie.id === ev.id)
+                        )
+                      ].slice(0, 100)
+                    : incomingEvents;
+
+                  const mergedProfile = {
+                    ...data.profile,
+                    events: mergedEvents
+                  };
+
+                  const nextProfiles = existingProf
+                    ? prev.map(p => (p.id === mergedProfile.id ? mergedProfile : p))
+                    : [mergedProfile, ...prev];
+
                   setAudiences(prevAuds => {
                     if (prevAuds.length === 0) return prevAuds;
-                    return recomputeAllAudiencesAndProfiles(nextProfiles, prevAuds).audiences;
+                    return recomputeAudiencesForSingleProfile(nextProfiles, mergedProfile, prevAuds).audiences;
                   });
                   return nextProfiles;
                 });
               }
               if (data.event) {
+                const rawPayload = data.event.payload || {};
+                const siteLabel = typeof rawPayload.storefront_app === 'string' && rawPayload.storefront_app.trim()
+                  ? rawPayload.storefront_app.trim()
+                  : '';
+                const isExternalWebSdk = data.event.channel === 'Web SDK' && Boolean(siteLabel) && siteLabel !== 'Apex Online Gadgets Store';
+
                 setSources(prev => {
                   const nowIso = new Date().toISOString();
+                  if (isExternalWebSdk) {
+                    const extSourceName = `Client-Side Web SDK (${siteLabel})`;
+                    const extIdx = prev.findIndex(
+                      s => s.id === 'src_client_websdk_live' || s.name === extSourceName
+                    );
+                    if (extIdx >= 0) {
+                      return prev.map((s, idx) =>
+                        idx === extIdx
+                          ? {
+                              ...s,
+                              name: extSourceName,
+                              todayEventCount: s.todayEventCount + 1,
+                              ratePerSec: Math.max(s.ratePerSec, 12),
+                              lastEventReceived: nowIso,
+                              status: 'Healthy'
+                            }
+                          : s
+                      );
+                    }
+                    const newClientSdkSource: IngestionSource = {
+                      id: 'src_client_websdk_live',
+                      name: extSourceName,
+                      type: 'Streaming',
+                      status: 'Healthy',
+                      ratePerSec: 18,
+                      todayEventCount: 1,
+                      latencyMs: data.latencyMs || 2.4,
+                      errorRatePercent: 0,
+                      lastEventReceived: nowIso,
+                      category: 'Web & Mobile',
+                      targetSchemaId: data.event.schemaId || 'xdm_experience_event',
+                      targetSchemaName: 'XDM Experience Event (Commerce & Cart)',
+                      authMethod: 'API Secret / Web SDK Tag',
+                      icon: 'globe',
+                      description: `Cross-origin Alloy/XLR8 Web SDK tag streaming live commerce & behavioral events from ${siteLabel}.`
+                    };
+                    return [newClientSdkSource, ...prev];
+                  }
+
                   const ecomIdx = prev.findIndex(s => s.id === 'src_ecommerce_web_sdk' || s.name.includes('E-Commerce'));
                   if (ecomIdx >= 0) {
                     return prev.map((s, idx) =>
@@ -935,19 +998,33 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                   return [newEcomSource, ...prev];
                 });
                 setStreamEvents(prev => [data.event, ...prev.filter(e => e.id !== data.event.id)].slice(0, 60));
-                setAuditLogs(prev => [{
+                const streamAuditEntry: AuditLogEntry = {
                   id: `audit_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
-                  timestamp: new Date().toLocaleTimeString(),
-                  actor: data.event.identifiers?.email || data.event.identifiers?.cookieId || 'Storefront Visitor',
-                  role: 'Data Steward' as const,
-                  category: 'Schema & Ingestion' as const,
-                  action: `Storefront Event: ${data.event.eventType}`,
-                  targetResource: data.event.payload?.product_name || data.event.payload?.search_query || data.event.identifiers?.cookieId || 'Apex Storefront',
-                  details: `Ingested ${data.event.eventType} via ${data.event.channel} in ${data.latencyMs}ms`,
-                  status: 'Success' as const,
-                  ipAddress: 'Web SDK Stream'
-                }, ...prev].slice(0, 100));
-                addTerminalLog('info', 'STREAM-EVENT', `[${data.event.channel}] ${data.event.eventType} processed in ${data.latencyMs}ms`);
+                  timestamp: data.event.timestamp || new Date().toISOString(),
+                  userId: data.event.identifiers?.email || data.event.identifiers?.cookieId || 'storefront_visitor',
+                  userName: data.event.identifiers?.email || (isExternalWebSdk ? `Web Visitor (${siteLabel})` : 'Storefront Visitor'),
+                  userRole: 'Automation Agent',
+                  category: 'Schema & Ingestion',
+                  action: `${isExternalWebSdk ? 'Web SDK' : 'Storefront'} Event: ${data.event.eventType}`,
+                  targetEntity: String(
+                    rawPayload.product_name ||
+                    rawPayload.page_name ||
+                    rawPayload.search_query ||
+                    siteLabel ||
+                    data.event.identifiers?.cookieId ||
+                    'Apex Online Gadgets Store'
+                  ),
+                  status: 'SUCCESS',
+                  ipAddress: 'Web SDK Stream',
+                  client: isExternalWebSdk ? `${siteLabel} (Web SDK)` : 'Apex Storefront Web SDK',
+                  summary: `Ingested ${data.event.eventType} via ${data.event.channel} in ${data.latencyMs}ms`,
+                  details: {
+                    jsonPayload: rawPayload
+                  },
+                  complianceFlags: ['XDM Schema Validated', 'Real-Time Edge Stream']
+                };
+                setAuditLogs(prev => [streamAuditEntry, ...prev].slice(0, 100));
+                addTerminalLog('info', 'STREAM-EVENT', `[${data.event.channel}${siteLabel ? ` • ${siteLabel}` : ''}] ${data.event.eventType} processed in ${data.latencyMs}ms`);
               }
               if (data.databricks) {
                 setDatabricksStatus(data.databricks);

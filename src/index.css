@@ -48,3 +48,43 @@ code, kbd, samp, pre, .font-mono {
 ::-webkit-scrollbar-thumb:hover {
   background: #98A2B3;
 }
+
+@keyframes xlr8PacketFlow {
+  0% {
+    left: -8%;
+    opacity: 0;
+    transform: translateY(-50%) scale(0.75);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(-50%) scale(1);
+  }
+  85% {
+    opacity: 1;
+    transform: translateY(-50%) scale(1);
+  }
+  100% {
+    left: 102%;
+    opacity: 0;
+    transform: translateY(-50%) scale(0.75);
+  }
+}
+
+@keyframes xlr8BeaconRing {
+  0% {
+    transform: scale(1);
+    opacity: 0.65;
+  }
+  75%, 100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+.animate-xlr8-packet {
+  animation: xlr8PacketFlow 2.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animate-xlr8-beacon {
+  animation: xlr8BeaconRing 2s cubic-bezier(0, 0, 0.2, 1) infinite;
+}

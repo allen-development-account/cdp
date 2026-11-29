@@ -31,6 +31,8 @@ export interface IngestResponse {
   audiencesQualified?: string[];
   egressDispatched?: number;
   errorCode?: string;
+  deduplicated?: boolean;
+  eventId?: string;
   databricksSynced?: boolean;
   databricksLatencyMs?: number;
 }
@@ -75,6 +77,7 @@ export class RealTimeCDPEngine {
   private wsClients: Set<WebSocket> = new Set();
   private eventCounter: number = 142850;
   private recentEventsInSec: number = 0;
+  private recentEventIds: Map<string, { timestampMs: number; profileId: string }> = new Map();
 
   private isDemoSeeded: boolean = false;
 
@@ -556,6 +559,81 @@ export class RealTimeCDPEngine {
       raw = { ...rawParsed.payload, ...rawParsed };
     }
 
+    // Step 0: Idempotent event_id deduplication (prevents double counting on browser retries / sendBeacon)
+    const incomingEventId = String(raw.event_id || raw.eventId || raw.messageId || '').trim();
+    if (incomingEventId) {
+      const nowMs = Date.now();
+      const existingDedup = this.recentEventIds.get(incomingEventId);
+      if (existingDedup && nowMs - existingDedup.timestampMs < 10 * 60 * 1000) {
+        return {
+          success: true,
+          deduplicated: true,
+          eventId: incomingEventId,
+          profileId: existingDedup.profileId,
+          isNew: false,
+          isMerged: false,
+          latencyMs: Number((performance.now() - startTime).toFixed(2)),
+          message: `Duplicate event_id (${incomingEventId}) safely deduplicated.`,
+          matchedIdentifiers: []
+        };
+      }
+      if (this.recentEventIds.size >= 5000) {
+        const oldestKey = this.recentEventIds.keys().next().value;
+        if (oldestKey) this.recentEventIds.delete(oldestKey);
+      }
+    }
+
+    // Step 0.5: Strict XDM Schema Type Validation (route malformed numeric types cleanly to DLQ)
+    const numericFields = [
+      'unit_price',
+      'price',
+      'quantity',
+      'qty',
+      'cart_total',
+      'cartTotal',
+      'cart_value',
+      'order_total',
+      'orderTotal',
+      'total_amount',
+      'amount',
+      'cart_items_count',
+      'cartItemsCount',
+      'abandoned_items'
+    ];
+    for (const field of numericFields) {
+      if (raw[field] !== undefined && raw[field] !== null && raw[field] !== '') {
+        const parsedNum = Number(raw[field]);
+        if (Number.isNaN(parsedNum) || !Number.isFinite(parsedNum) || parsedNum < 0) {
+          const dlqEntry: DeadLetterQueueItem = {
+            id: 'dlq_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 6),
+            receivedAt: new Date().toISOString(),
+            channel: sourceChannel,
+            schemaId,
+            errorCode: 'SCHEMA_VALIDATION_FAILED',
+            errorMessage: `XDM Field "${field}" expected non-negative number, received ${JSON.stringify(raw[field])}.`,
+            rawPayload: raw,
+            retryCount: 0,
+            status: 'PENDING'
+          };
+          this.dlq.unshift(dlqEntry);
+          this.persistToDisk();
+          this.broadcast({ type: 'dlq:new', item: dlqEntry, dlq: this.dlq });
+
+          return {
+            success: false,
+            eventId: incomingEventId || undefined,
+            profileId: '',
+            isNew: false,
+            isMerged: false,
+            latencyMs: Number((performance.now() - startTime).toFixed(2)),
+            message: `Schema Validation Rejected: "${field}" must be a valid non-negative number. Sent to DLQ.`,
+            matchedIdentifiers: [],
+            errorCode: 'SCHEMA_VALIDATION_FAILED'
+          };
+        }
+      }
+    }
+
     // Step 1: Extract Identifiers across all canonical namespaces
     let email = (raw.customer_email || raw.user_email || raw.email || raw.userEmail || '').trim().toLowerCase();
     let cookieId = (raw.anon_cookie_id || raw.cookie_id || raw.cookieId || raw.cid || raw.ecid || '').trim();
@@ -675,7 +753,10 @@ export class RealTimeCDPEngine {
         linkedByEvent: `Live Ingestion Bridge (${eventType})`
       });
 
-      const totalSpendCalc = (primaryProf.attributes.totalSpend || 0) + (secondaryProf.attributes.totalSpend || 0) + (Number(raw.total_amount || raw.orderTotal || 0) || 0);
+      const eventSpend = eventType === 'Purchase'
+        ? (Number(raw.order_total || raw.total_amount || raw.orderTotal || raw.amount || 0) || 0)
+        : 0;
+      const totalSpendCalc = (primaryProf.attributes.totalSpend || 0) + (secondaryProf.attributes.totalSpend || 0) + eventSpend;
 
       targetProfile = {
         ...primaryProf,
@@ -687,8 +768,18 @@ export class RealTimeCDPEngine {
           ...primaryProf.attributes,
           totalSpend: Number(totalSpendCalc.toFixed(2)),
           purchaseCount: (primaryProf.attributes.purchaseCount || 0) + (secondaryProf.attributes.purchaseCount || 0) + (eventType === 'Purchase' ? 1 : 0),
-          customerTier: totalSpendCalc >= 2500 ? 'VIP' : (totalSpendCalc >= 1000 ? 'Platinum' : (totalSpendCalc >= 500 ? 'Gold' : 'Silver'))
+          customerTier: raw.customer_tier && ['Silver', 'Gold', 'Platinum', 'VIP'].includes(String(raw.customer_tier))
+            ? (raw.customer_tier as CustomerProfile['attributes']['customerTier'])
+            : (totalSpendCalc >= 2500 ? 'VIP' : (totalSpendCalc >= 1000 ? 'Platinum' : (totalSpendCalc >= 500 ? 'Gold' : 'Silver')))
         },
+        consent: typeof raw.gdpr_consent === 'boolean'
+          ? {
+              ...primaryProf.consent,
+              gdprConsent: raw.gdpr_consent,
+              lastUpdated: nowIso,
+              consentSource: sourceChannel
+            }
+          : primaryProf.consent,
         qualifyingAudienceIds: Array.from(new Set([...primaryProf.qualifyingAudienceIds, ...secondaryProf.qualifyingAudienceIds])),
         events: [
           {
@@ -736,14 +827,36 @@ export class RealTimeCDPEngine {
           source: sourceChannel
         });
       }
+      if (crmId && !updatedIdentities.some(i => i.type === 'crmId' && i.value === crmId)) {
+        updatedIdentities.push({
+          id: 'id_crm_' + Date.now().toString(36),
+          type: 'crmId',
+          value: crmId,
+          firstSeen: nowIso,
+          lastSeen: nowIso,
+          source: sourceChannel
+        });
+      }
+      if (phone && !updatedIdentities.some(i => i.type === 'phone' && i.value === phone)) {
+        updatedIdentities.push({
+          id: 'id_phone_' + Date.now().toString(36),
+          type: 'phone',
+          value: phone,
+          firstSeen: nowIso,
+          lastSeen: nowIso,
+          source: sourceChannel
+        });
+      }
 
-      const eventSpend = eventType === 'Purchase' ? (Number(raw.total_amount || raw.orderTotal || raw.amount || 0) || 0) : 0;
+      const eventSpend = eventType === 'Purchase' ? (Number(raw.order_total || raw.total_amount || raw.orderTotal || raw.amount || 0) || 0) : 0;
       const newSpend = Number(((existing.attributes.totalSpend || 0) + eventSpend).toFixed(2));
-      const incomingCartVal = raw.cart_total !== undefined || raw.cartTotal !== undefined
-        ? Number(raw.cart_total ?? raw.cartTotal ?? 0)
+      const hasIncomingCartVal = raw.cart_total !== undefined || raw.cartTotal !== undefined || raw.cart_value !== undefined;
+      const incomingCartVal = hasIncomingCartVal
+        ? Number(raw.cart_total ?? raw.cartTotal ?? raw.cart_value ?? 0)
         : existing.attributes.activeCartValue || 0;
-      const incomingCartItems = raw.cart_items_count !== undefined || raw.cartItemsCount !== undefined
-        ? Number(raw.cart_items_count ?? raw.cartItemsCount ?? 0)
+      const hasIncomingCartItems = raw.cart_items_count !== undefined || raw.cartItemsCount !== undefined || raw.abandoned_items !== undefined;
+      const incomingCartItems = hasIncomingCartItems
+        ? Number(raw.cart_items_count ?? raw.cartItemsCount ?? raw.abandoned_items ?? 0)
         : existing.attributes.cartItemsCount || 0;
 
       const updatedCartAttrs: Partial<CustomerProfile['attributes']> = {
@@ -752,7 +865,7 @@ export class RealTimeCDPEngine {
         ...(eventType === 'CartAbandoned'
           ? {
               abandonedCartCount: (existing.attributes.abandonedCartCount || 0) + 1,
-              lastAbandonedCartTotal: Number(raw.cart_total || raw.cartTotal || existing.attributes.activeCartValue || 0),
+              lastAbandonedCartTotal: Number(raw.cart_total ?? raw.cartTotal ?? raw.cart_value ?? existing.attributes.activeCartValue ?? 0),
               lastAbandonedItems: Array.isArray(raw.items) ? raw.items.map((it: any) => it.name || it.sku).filter(Boolean) : existing.attributes.lastAbandonedItems,
             }
           : {}),
@@ -780,18 +893,36 @@ export class RealTimeCDPEngine {
         nextPredictions.calculatedAt = nowIso;
       }
 
+      const explicitTier = raw.customer_tier && ['Silver', 'Gold', 'Platinum', 'VIP'].includes(String(raw.customer_tier))
+        ? (raw.customer_tier as CustomerProfile['attributes']['customerTier'])
+        : undefined;
+      const computedTier = newSpend >= 2500
+        ? 'VIP'
+        : (newSpend >= 1000 ? 'Platinum' : (newSpend >= 500 ? 'Gold' : existing.attributes.customerTier));
+
       targetProfile = {
         ...existing,
         unifiedName: raw.fullName || (raw.firstName ? `${raw.firstName} ${raw.lastName || ''}`.trim() : existing.unifiedName),
         primaryEmail: existing.primaryEmail.includes('anonymous') && email ? email : existing.primaryEmail,
+        primaryPhone: existing.primaryPhone || (phone ? phone : undefined),
         identities: updatedIdentities,
         lastActiveAt: nowIso,
+        consent: (typeof raw.gdpr_consent === 'boolean' || typeof raw.ccpa_opt_out === 'boolean' || typeof raw.marketing_email_consent === 'boolean')
+          ? {
+              ...existing.consent,
+              ...(typeof raw.gdpr_consent === 'boolean' ? { gdprConsent: raw.gdpr_consent } : {}),
+              ...(typeof raw.ccpa_opt_out === 'boolean' ? { ccpaOptOut: raw.ccpa_opt_out } : {}),
+              ...(typeof raw.marketing_email_consent === 'boolean' ? { marketingEmailConsent: raw.marketing_email_consent } : {}),
+              lastUpdated: nowIso,
+              consentSource: sourceChannel
+            }
+          : existing.consent,
         attributes: {
           ...existing.attributes,
           totalSpend: newSpend,
           purchaseCount: (existing.attributes.purchaseCount || 0) + (eventType === 'Purchase' ? 1 : 0),
           ...(eventType === 'Purchase' ? { lastPurchaseDate: nowIso } : {}),
-          customerTier: newSpend >= 2500 ? 'VIP' : (newSpend >= 1000 ? 'Platinum' : (newSpend >= 500 ? 'Gold' : existing.attributes.customerTier)),
+          customerTier: explicitTier || computedTier,
           ...updatedCartAttrs,
           ...(raw.firstName ? { firstName: raw.firstName } : {}),
           ...(raw.lastName ? { lastName: raw.lastName } : {}),
@@ -800,7 +931,7 @@ export class RealTimeCDPEngine {
         predictions: nextPredictions,
         events: [
           {
-            id: 'evt_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 5),
+            id: incomingEventId || ('evt_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 5)),
             eventType,
             timestamp: nowIso,
             channel: sourceChannel,
@@ -809,7 +940,7 @@ export class RealTimeCDPEngine {
             payload: raw
           },
           ...existing.events
-        ]
+        ].slice(0, 100)
       };
 
       this.profiles = this.profiles.map(p => p.id === targetProfile.id ? targetProfile : p);
@@ -823,9 +954,9 @@ export class RealTimeCDPEngine {
       if (phone) newIdentities.push({ id: 'id_' + Math.random().toString(36).substring(2, 8), type: 'phone', value: phone, firstSeen: nowIso, lastSeen: nowIso, source: sourceChannel });
       if (crmId) newIdentities.push({ id: 'id_' + Math.random().toString(36).substring(2, 8), type: 'crmId', value: crmId, firstSeen: nowIso, lastSeen: nowIso, source: sourceChannel });
 
-      const initialSpend = eventType === 'Purchase' ? (Number(raw.total_amount || raw.orderTotal || 0) || 0) : 0;
-      const activeCartValue = eventType === 'Purchase' ? 0 : Number(raw.cart_total ?? raw.cartTotal ?? (eventType === 'AddToCart' ? (raw.unit_price || raw.price || 0) : 0));
-      const cartItemsCount = eventType === 'Purchase' ? 0 : Number(raw.cart_items_count ?? raw.cartItemsCount ?? (eventType === 'AddToCart' ? 1 : 0));
+      const initialSpend = eventType === 'Purchase' ? (Number(raw.order_total || raw.total_amount || raw.orderTotal || raw.amount || 0) || 0) : 0;
+      const activeCartValue = eventType === 'Purchase' ? 0 : Number(raw.cart_total ?? raw.cartTotal ?? raw.cart_value ?? (eventType === 'AddToCart' ? (raw.unit_price || raw.price || 0) : 0));
+      const cartItemsCount = eventType === 'Purchase' ? 0 : Number(raw.cart_items_count ?? raw.cartItemsCount ?? raw.abandoned_items ?? (eventType === 'AddToCart' ? (raw.quantity || 1) : 0));
 
       const avatarPaths = [
         '/src/assets/images/avatar_elena_1795851515709.jpg',
@@ -838,6 +969,10 @@ export class RealTimeCDPEngine {
       const usedAvatars = new Set(this.profiles.map(p => p.avatarUrl).filter(Boolean));
       const availableAvatar = (email || raw.fullName || raw.firstName)
         ? avatarPaths.find(path => !usedAvatars.has(path))
+        : undefined;
+
+      const explicitNewTier = raw.customer_tier && ['Silver', 'Gold', 'Platinum', 'VIP'].includes(String(raw.customer_tier))
+        ? (raw.customer_tier as CustomerProfile['attributes']['customerTier'])
         : undefined;
 
       targetProfile = {
@@ -856,7 +991,7 @@ export class RealTimeCDPEngine {
           city: raw.city || 'San Francisco',
           state: 'CA',
           country: 'US',
-          customerTier: initialSpend >= 1000 ? 'Gold' : 'Silver',
+          customerTier: explicitNewTier || (initialSpend >= 2500 ? 'VIP' : initialSpend >= 1000 ? 'Platinum' : initialSpend >= 500 ? 'Gold' : 'Silver'),
           totalSpend: initialSpend,
           purchaseCount: eventType === 'Purchase' ? 1 : 0,
           loyaltyPoints: 100 + Math.floor(initialSpend),
@@ -868,7 +1003,7 @@ export class RealTimeCDPEngine {
           lastAbandonedItems: eventType === 'CartAbandoned' && Array.isArray(raw.items) ? raw.items.map((it: any) => it.name || it.sku).filter(Boolean) : undefined
         },
         consent: {
-          gdprConsent: true,
+          gdprConsent: typeof raw.gdpr_consent === 'boolean' ? raw.gdpr_consent : true,
           ccpaOptOut: false,
           marketingEmailConsent: true,
           thirdPartySharingConsent: false,
@@ -976,8 +1111,13 @@ export class RealTimeCDPEngine {
     }
 
     // Step 6: Log stream event
+    const resolvedEventId = incomingEventId || ('stream_evt_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 6));
+    if (incomingEventId) {
+      this.recentEventIds.set(incomingEventId, { timestampMs: Date.now(), profileId: targetProfile.id });
+    }
+
     const newStreamEvent: CDPEvent = {
-      id: 'stream_evt_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 6),
+      id: resolvedEventId,
       eventType,
       timestamp: nowIso,
       channel: sourceChannel,
@@ -1002,11 +1142,16 @@ export class RealTimeCDPEngine {
     const databricksStatus = databricksService.recordEvent(newStreamEvent, targetProfile);
     const dbxLatency = databricksStatus.recentSyncLogs[0]?.latencyMs ?? 1.4;
 
-    // Broadcast live event, updated profile, and Databricks Delta sync telemetry to all WebSocket clients
+    // Broadcast compact profile frame (capped events slice) to keep WebSocket delivery instant
+    const compactProfile: CustomerProfile = {
+      ...targetProfile,
+      events: targetProfile.events.slice(0, 25)
+    };
+
     this.broadcast({
       type: 'stream:event',
       event: newStreamEvent,
-      profile: targetProfile,
+      profile: compactProfile,
       isMerged,
       isNew,
       latencyMs,
@@ -1016,6 +1161,8 @@ export class RealTimeCDPEngine {
 
     return {
       success: true,
+      deduplicated: false,
+      eventId: resolvedEventId,
       profileId: targetProfile.id,
       isNew,
       isMerged,

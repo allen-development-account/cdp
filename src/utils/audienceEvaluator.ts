@@ -196,3 +196,59 @@ export function recomputeAllAudiencesAndProfiles(
     audiences: nextAudiences,
   };
 }
+
+/**
+ * Incremental single-profile audience evaluation for real-time streaming.
+ * Only evaluates rules against `updatedProfile` and adjusts audience counts
+ * without rescanning all unrelated profiles.
+ */
+export function recomputeAudiencesForSingleProfile(
+  profiles: CustomerProfile[],
+  updatedProfile: CustomerProfile,
+  audiences: AudienceSegment[]
+): { profiles: CustomerProfile[]; audiences: AudienceSegment[] } {
+  const nowIso = new Date().toISOString();
+  const totalProfiles = profiles.length;
+
+  const newQualifyingIds: string[] = [];
+  for (const aud of audiences) {
+    if (evaluateAudience(updatedProfile, aud, audiences)) {
+      newQualifyingIds.push(aud.id);
+    }
+  }
+
+  const syncedProfile: CustomerProfile = {
+    ...updatedProfile,
+    qualifyingAudienceIds: newQualifyingIds,
+  };
+
+  const exists = profiles.some(p => p.id === syncedProfile.id);
+  const nextProfiles = exists
+    ? profiles.map(p => (p.id === syncedProfile.id ? syncedProfile : p))
+    : [syncedProfile, ...profiles];
+
+  const nextAudiences = audiences.map(aud => {
+    let qCount = 0;
+    let tCount = 0;
+    for (const p of nextProfiles) {
+      if ((p.qualifyingAudienceIds || []).includes(aud.id)) {
+        qCount += 1;
+        if (isProfileDuleTargetable(p)) {
+          tCount += 1;
+        }
+      }
+    }
+    return {
+      ...aud,
+      qualifyingProfileCount: qCount,
+      targetableProfileCount: tCount,
+      estimatedReachPercentage: totalProfiles > 0 ? Math.round((qCount / totalProfiles) * 100) : 0,
+      lastCalculated: nowIso,
+    };
+  });
+
+  return {
+    profiles: nextProfiles,
+    audiences: nextAudiences,
+  };
+}

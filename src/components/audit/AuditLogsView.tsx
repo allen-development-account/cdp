@@ -94,18 +94,19 @@ export const AuditLogsView: React.FC = () => {
       // Search query (matches action, userId, userName, targetEntity, summary, IP, complianceFlags)
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        const matchesAction = log.action.toLowerCase().includes(q);
-        const matchesUser = log.userName.toLowerCase().includes(q) || log.userId.toLowerCase().includes(q);
-        const matchesTarget = log.targetEntity.toLowerCase().includes(q);
-        const matchesSummary = log.summary.toLowerCase().includes(q);
-        const matchesIp = log.ipAddress.toLowerCase().includes(q);
-        const matchesFlags = log.complianceFlags.some(f => f.toLowerCase().includes(q));
+        const flags = Array.isArray(log.complianceFlags) ? log.complianceFlags : [];
+        const matchesAction = (log.action || '').toLowerCase().includes(q);
+        const matchesUser = (log.userName || '').toLowerCase().includes(q) || (log.userId || '').toLowerCase().includes(q);
+        const matchesTarget = (log.targetEntity || '').toLowerCase().includes(q);
+        const matchesSummary = (log.summary || '').toLowerCase().includes(q);
+        const matchesIp = (log.ipAddress || '').toLowerCase().includes(q);
+        const matchesFlags = flags.some(f => f.toLowerCase().includes(q));
         if (!matchesAction && !matchesUser && !matchesTarget && !matchesSummary && !matchesIp && !matchesFlags) {
           return false;
         }
       }
       return true;
-    }).sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+    }).sort((a, b) => (new Date(b.timestamp).getTime() || 0) - (new Date(a.timestamp).getTime() || 0));
   }, [auditLogs, selectedCategory, selectedRole, selectedStatus, searchQuery]);
 
   // Telemetry metrics
@@ -135,16 +136,16 @@ export const AuditLogsView: React.FC = () => {
       const rows = filteredLogs.map(l => [
         `"${l.id}"`,
         `"${l.timestamp}"`,
-        `"${l.userId}"`,
-        `"${l.userName}"`,
-        `"${l.userRole}"`,
-        `"${l.category}"`,
-        `"${l.action.replace(/"/g, '""')}"`,
-        `"${l.targetEntity.replace(/"/g, '""')}"`,
-        `"${l.status}"`,
-        `"${l.ipAddress}"`,
-        `"${l.summary.replace(/"/g, '""')}"`,
-        `"${l.complianceFlags.join('; ')}"`
+        `"${l.userId || ''}"`,
+        `"${l.userName || ''}"`,
+        `"${l.userRole || ''}"`,
+        `"${l.category || ''}"`,
+        `"${(l.action || '').replace(/"/g, '""')}"`,
+        `"${(l.targetEntity || '').replace(/"/g, '""')}"`,
+        `"${l.status || ''}"`,
+        `"${l.ipAddress || ''}"`,
+        `"${(l.summary || '').replace(/"/g, '""')}"`,
+        `"${(Array.isArray(l.complianceFlags) ? l.complianceFlags : []).join('; ')}"`
       ]);
       const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
       const encodedUri = encodeURI(csvContent);
@@ -250,6 +251,9 @@ export const AuditLogsView: React.FC = () => {
   const formatTimestamp = (ts: string) => {
     try {
       const date = new Date(ts);
+      if (Number.isNaN(date.getTime())) {
+        return { dateStr: ts || 'Recent', timeStr: '', iso: ts };
+      }
       return {
         dateStr: date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }),
         timeStr: date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }),
@@ -532,14 +536,14 @@ export const AuditLogsView: React.FC = () => {
                     <div className="flex flex-row lg:flex-col items-start lg:items-end justify-between lg:justify-center gap-2 shrink-0">
                       <div>{getStatusBadge(log.status)}</div>
                       <div className="flex flex-wrap gap-1 justify-end">
-                        {log.complianceFlags.slice(0, 2).map((flag, idx) => (
+                        {(Array.isArray(log.complianceFlags) ? log.complianceFlags : []).slice(0, 2).map((flag, idx) => (
                           <span key={idx} className="text-[9px] font-mono bg-[#F2F4F7] text-[#1A1D23] px-1.5 py-0.5 rounded border border-[#E1E5EA]">
                             {flag}
                           </span>
                         ))}
-                        {log.complianceFlags.length > 2 && (
+                        {(Array.isArray(log.complianceFlags) ? log.complianceFlags : []).length > 2 && (
                           <span className="text-[9px] font-mono text-[#1E2229] self-center">
-                            +{log.complianceFlags.length - 2}
+                            +{(Array.isArray(log.complianceFlags) ? log.complianceFlags : []).length - 2}
                           </span>
                         )}
                       </div>
@@ -617,7 +621,7 @@ export const AuditLogsView: React.FC = () => {
                         </div>
                         <div className="flex items-center space-x-1.5">
                           <span>Enforced Frameworks:</span>
-                          {log.complianceFlags.map((flag, idx) => (
+                          {(Array.isArray(log.complianceFlags) ? log.complianceFlags : []).map((flag, idx) => (
                             <span key={idx} className="bg-[#F2F4F7] text-[#1A1D23] px-2 py-0.5 rounded text-[10px] font-mono border border-[#E1E5EA]">
                               {flag}
                             </span>

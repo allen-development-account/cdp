@@ -633,9 +633,11 @@ class DatabricksLakehouseService {
       product_name: String(raw.product_name || raw.productName || raw.items?.[0]?.name || ''),
       category: String(raw.category || raw.product_category || ''),
       quantity: Number(raw.quantity || raw.qty || (Array.isArray(raw.items) ? raw.items.length : 1) || 1),
-      unit_price: Number(raw.unit_price || raw.price || 0),
-      cart_total: Number(raw.cart_total || raw.cartTotal || profile.attributes?.activeCartValue || 0),
-      order_total: Number(raw.total_amount || raw.orderTotal || raw.amount || 0),
+      unit_price: Number(raw.unit_price ?? raw.price ?? 0),
+      cart_total: Number(raw.cart_total ?? raw.cartTotal ?? raw.cart_value ?? profile.attributes?.activeCartValue ?? 0),
+      order_total: event.eventType === 'Purchase'
+        ? Number(raw.order_total ?? raw.orderTotal ?? raw.total_amount ?? raw.amount ?? 0)
+        : Number(raw.order_total ?? raw.orderTotal ?? 0),
       search_query: String(raw.search_query || raw.searchQuery || raw.query || ''),
       abandon_reason: String(raw.abandon_reason || raw.abandonReason || ''),
       raw_payload_json: JSON.stringify(raw).slice(0, 1500),
@@ -715,9 +717,11 @@ class DatabricksLakehouseService {
             product_name: String(raw.product_name || raw.productName || ''),
             category: String(raw.category || ''),
             quantity: Number(raw.quantity || 1),
-            unit_price: Number(raw.unit_price || raw.price || 0),
-            cart_total: Number(raw.cart_total || raw.cartTotal || 0),
-            order_total: Number(raw.total_amount || raw.orderTotal || 0),
+            unit_price: Number(raw.unit_price ?? raw.price ?? 0),
+            cart_total: Number(raw.cart_total ?? raw.cartTotal ?? raw.cart_value ?? 0),
+            order_total: ev.eventType === 'Purchase'
+              ? Number(raw.order_total ?? raw.orderTotal ?? raw.total_amount ?? raw.amount ?? 0)
+              : Number(raw.order_total ?? raw.orderTotal ?? 0),
             search_query: String(raw.search_query || raw.searchQuery || ''),
             abandon_reason: String(raw.abandon_reason || raw.abandonReason || ''),
             raw_payload_json: JSON.stringify(raw).slice(0, 1500),
