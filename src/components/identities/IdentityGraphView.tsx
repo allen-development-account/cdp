@@ -3,6 +3,8 @@ import { useCDP } from '../../context/CDPContext';
 import { PageBackButton } from '../common/PageBackButton';
 import { CustomerProfile, IdentityNode, IdentityLink } from '../../types/cdp';
 import { resolveAvatarUrl } from '../../utils/avatarResolver';
+import { deduplicateProfiles, formatProfileInitials } from '../../utils/profileDeduplication';
+import { evaluateNodeConfidence } from '../../utils/identityConfidence';
 import {
   GitMerge,
   Key,
@@ -74,6 +76,7 @@ type ResolutionStrategy = 'strict_partition' | 'primary_precedence' | 'soft_link
 
 export const IdentityGraphView: React.FC = () => {
   const { profiles, ingestEvent, setSelectedProfileId, setActiveTab, mergeProfiles, splitProfileIdentity, generateSampleProfiles } = useCDP();
+  const uniqueProfiles = useMemo(() => deduplicateProfiles(profiles), [profiles]);
 
   // Navigation mode: 'node_graph' | 'collision_simulator' | 'live_stitcher' | 'probabilistic_studio'
   const [activeTabMode, setActiveTabMode] = useState<'node_graph' | 'collision_simulator' | 'live_stitcher' | 'probabilistic_studio'>('node_graph');
@@ -114,7 +117,7 @@ export const IdentityGraphView: React.FC = () => {
     resultingGraphs: { profileName: string; crmId: string; nodes: string[]; role: string }[];
   } | null>(null);
 
-  const activeProfile = profiles.find(p => p.id === selectedProfileId) || profiles[0];
+  const activeProfile = uniqueProfiles.find(p => p.id === selectedProfileId) || uniqueProfiles[0];
   const selectedScenario = COLLISION_SCENARIOS.find(s => s.id === selectedScenarioId) || COLLISION_SCENARIOS[0];
 
   const handleSimulateStitch = () => {
@@ -143,18 +146,25 @@ export const IdentityGraphView: React.FC = () => {
     }
   };
 
-  // Filter nodes based on selected edge type
+  // Filter nodes based on selected edge type using real available profile data
   const displayedNodes = useMemo(() => {
     if (!activeProfile) return [];
     if (edgeFilter === 'all') return activeProfile.identities;
     if (edgeFilter === 'deterministic') {
-      return activeProfile.identities.filter((_, idx) => idx % 3 !== 2);
+      return activeProfile.identities.filter(
+        (node) => evaluateNodeConfidence(node, activeProfile).relationship === 'deterministic'
+      );
     }
-    // probabilistic
-    return activeProfile.identities.filter((_, idx) => idx % 3 === 2);
+    return activeProfile.identities.filter(
+      (node) => evaluateNodeConfidence(node, activeProfile).relationship === 'probabilistic'
+    );
   }, [activeProfile, edgeFilter]);
 
   const activeNode = activeProfile?.identities.find(n => n.id === selectedNodeId) || activeProfile?.identities[0];
+  const activeNodeConfidence = useMemo(
+    () => (activeNode ? evaluateNodeConfidence(activeNode, activeProfile) : null),
+    [activeNode, activeProfile]
+  );
 
   // Execute collision simulator
   const handleRunCollisionSimulation = async () => {
@@ -286,11 +296,11 @@ export const IdentityGraphView: React.FC = () => {
                 <h3 className="text-xs font-bold text-white uppercase tracking-wider">
                   Customer Profiles
                 </h3>
-                <span className="text-[10px] font-mono bg-white/15 border border-white/25 text-white px-2 py-0.5 rounded font-semibold tabular-nums">{profiles.length} Unified Records</span>
+                <span className="text-[10px] font-mono bg-white/15 border border-white/25 text-white px-2 py-0.5 rounded font-semibold tabular-nums">{uniqueProfiles.length} Unified Records</span>
               </div>
 
               <div className="p-5 space-y-2 max-h-[380px] overflow-y-auto">
-                {profiles.length === 0 ? (
+                {uniqueProfiles.length === 0 ? (
                   <div className="py-6 px-3 text-center space-y-3 bg-[#F8FAFC] rounded-lg border border-dashed border-[#D0D7DE]">
                     <p className="text-xs font-semibold text-[#1E2229]">No customer profiles yet</p>
                     <p className="text-[11px] text-[#596780]">
@@ -306,7 +316,7 @@ export const IdentityGraphView: React.FC = () => {
                     </button>
                   </div>
                 ) : (
-                  profiles.map(p => {
+                  uniqueProfiles.map(p => {
                     const isSelected = p.id === activeProfile?.id;
                     return (
                       <div
@@ -324,19 +334,14 @@ export const IdentityGraphView: React.FC = () => {
                         <div className="flex items-center space-x-2.5 min-w-0">
                           {p.avatarUrl ? (
                             <img
-                              src={resolveAvatarUrl(p.avatarUrl, p.id)}
+                              src={resolveAvatarUrl(p.avatarUrl, p.id, p.unifiedName)}
                               alt={p.unifiedName}
                               referrerPolicy="no-referrer"
                               className="w-7 h-7 rounded-full object-cover shrink-0 border border-[#E1E5EA]"
                             />
                           ) : (
                             <div className="w-7 h-7 rounded-full bg-[#EBF3FC] text-[#0D66D0] border border-[#C5DCFA] flex items-center justify-center text-[10px] font-bold shrink-0">
-                              {(p.unifiedName || 'U')
-                                .split(' ')
-                                .map(s => s[0])
-                                .slice(0, 2)
-                                .join('')
-                                .toUpperCase()}
+                              {formatProfileInitials(p.unifiedName)}
                             </div>
                           )}
                           <div className="truncate">
@@ -353,7 +358,7 @@ export const IdentityGraphView: React.FC = () => {
                   })
                 )}
               </div>
-              {profiles.length > 0 && (
+              {uniqueProfiles.length > 0 && (
                 <div className="px-5 py-3 bg-[#F8FAFC] border-t border-[#E1E5EA] flex items-center justify-between">
                   <span className="text-[11px] text-[#596780]">Need additional records?</span>
                   <button
@@ -393,7 +398,21 @@ export const IdentityGraphView: React.FC = () => {
                     </div>
                     <div>
                       <label className="text-[10px] text-[#596780] uppercase font-bold">Confidence</label>
-                      <p className="font-bold text-[#0E7A36] font-mono">1.0 (Deterministic)</p>
+                      <p
+                        title={activeNodeConfidence?.basisSummary}
+                        className={`font-bold font-mono ${
+                          activeNodeConfidence?.relationship === 'deterministic'
+                            ? 'text-[#0E7A36]'
+                            : 'text-[#B76E00]'
+                        }`}
+                      >
+                        {activeNodeConfidence?.displayValue}
+                      </p>
+                      {activeNodeConfidence?.basisSummary && (
+                        <span className="text-[10px] text-[#596780] block leading-tight mt-0.5">
+                          {activeNodeConfidence.basisSummary}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -481,9 +500,10 @@ export const IdentityGraphView: React.FC = () => {
 
                 {/* Connected Identity Nodes Grid */}
                 <div className="relative z-10 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 w-full">
-                  {displayedNodes.map((node, idx) => {
+                  {displayedNodes.map((node) => {
                     const isSelected = activeNode?.id === node.id;
-                    const isProbabilistic = idx % 3 === 2;
+                    const nodeConf = evaluateNodeConfidence(node, activeProfile);
+                    const isProbabilistic = nodeConf.relationship === 'probabilistic';
                     return (
                       <div
                         key={node.id}
@@ -509,7 +529,7 @@ export const IdentityGraphView: React.FC = () => {
                                   : 'bg-[#DEFBE6] text-[#0E7A36]'
                               }`}
                             >
-                              {isProbabilistic ? '0.85 PROB' : '1.0 MATCH'}
+                              {nodeConf.badgeLabel}
                             </span>
                           </div>
                           <p className="text-xs font-bold text-[#1E2229] font-mono truncate mt-0.5" title={node.value}>

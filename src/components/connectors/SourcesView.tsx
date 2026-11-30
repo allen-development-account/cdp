@@ -30,7 +30,12 @@ import {
   ChevronRight,
   Database,
   Lock,
-  Network
+  Network,
+  Handshake,
+  ShoppingBag,
+  MousePointerClick,
+  Sparkles,
+  ChevronDown
 } from 'lucide-react';
 
 interface CatalogSourceCard {
@@ -45,6 +50,11 @@ interface CatalogSourceCard {
   description: string;
   defaultEndpoint: string;
   defaultSchema: string;
+  vertical?: string;
+  pactMode?: string;
+  purchaseSignals?: string;
+  behaviorSignals?: string;
+  interestSignals?: string;
 }
 
 const CATALOG_ITEMS: CatalogSourceCard[] = [
@@ -615,8 +625,114 @@ const CATALOG_ITEMS: CatalogSourceCard[] = [
   }
 ];
 
+const PARTNERSHIP_PACT_BRANDS: CatalogSourceCard[] = [
+  {
+    id: 'pact_flipkart_india',
+    name: 'Flipkart Commerce Pact',
+    brandKey: 'flipkart',
+    category: 'Partnerships',
+    type: 'Streaming',
+    status: 'Available',
+    actionType: 'Set up',
+    vertical: 'horizontal-marketplace.in',
+    pactMode: 'Mutual Clean-Room Data Pact',
+    description: 'Mutual data-sharing pact enriching unified profiles with electronics, home, and festive marketplace signals.',
+    purchaseSignals: 'UPI/EMI orders, AOV, category basket spend',
+    behaviorSignals: 'Wishlist velocity, Big Billion browsing, cart actions',
+    interestSignals: 'Electronics, appliances & smart-home brand affinity',
+    defaultEndpoint: 'https://cleanroom.flipkart.com/v2/cdp-pact/stream',
+    defaultSchema: 'xdm_experience_event'
+  },
+  {
+    id: 'pact_amazon_india',
+    name: 'Amazon India Retail Exchange',
+    brandKey: 'amazon_in',
+    category: 'Partnerships',
+    type: 'Streaming',
+    status: 'Available',
+    actionType: 'Set up',
+    vertical: 'marketplace-prime.in',
+    pactMode: 'Hashed Identity Clean-Room Pact',
+    description: 'Privacy-safe SHA-256 identity pact sharing high-intent marketplace purchase cadence and search behavior signals.',
+    purchaseSignals: 'Prime repeat cadence, Subscribe & Save basket',
+    behaviorSignals: 'Product detail dwell time, search refinements',
+    interestSignals: 'Cross-category lifestyle & tech tier propensity',
+    defaultEndpoint: 'https://cleanroom.amazon.in/exchange/v1/pact-sync',
+    defaultSchema: 'xdm_experience_event'
+  },
+  {
+    id: 'pact_myntra_india',
+    name: 'Myntra Fashion & Lifestyle',
+    brandKey: 'myntra',
+    category: 'Partnerships',
+    type: 'Streaming',
+    status: 'Available',
+    actionType: 'Set up',
+    vertical: 'fashion-lifestyle.in',
+    pactMode: '1st-Party Clean-Room Alliance',
+    description: 'Co-marketing audience pact uniting apparel purchase history, visual discovery behavior, and seasonal style taxonomy.',
+    purchaseSignals: 'Brand spend, size/fit order history, D2C loyalty',
+    behaviorSignals: 'Lookbook swipes, visual search, wishlist saves',
+    interestSignals: 'Ethnic, streetwear, luxury & seasonal style affinity',
+    defaultEndpoint: 'https://partners.myntra.com/cdp-pact/v1/events',
+    defaultSchema: 'xdm_individual_profile'
+  },
+  {
+    id: 'pact_nykaa_india',
+    name: 'Nykaa Beauty & Wellness',
+    brandKey: 'nykaa',
+    category: 'Partnerships',
+    type: 'Streaming',
+    status: 'Available',
+    actionType: 'Set up',
+    vertical: 'beauty-wellness.in',
+    pactMode: 'Consent-Gated Partner Pact',
+    description: 'Verified DPDP-compliant partner pact delivering replenishment cycles, beauty diagnostics, and skin-care intent.',
+    purchaseSignals: 'Replenishment intervals, premium skincare basket',
+    behaviorSignals: 'Shade finder usage, ingredient review depth',
+    interestSignals: 'Clean beauty, luxury cosmetics & wellness affinity',
+    defaultEndpoint: 'https://pact.nykaa.com/cleanroom/v1/signals',
+    defaultSchema: 'xdm_individual_profile'
+  },
+  {
+    id: 'pact_swiggy_instamart',
+    name: 'Swiggy Instamart Pact',
+    brandKey: 'swiggy_instamart',
+    category: 'Partnerships',
+    type: 'Streaming',
+    status: 'Available',
+    actionType: 'Set up',
+    vertical: 'quick-commerce.in',
+    pactMode: 'Real-Time Signal Exchange',
+    description: 'High-frequency urban household pact surfacing hyperlocal purchase baskets, time-of-day behavior, and FMCG preferences.',
+    purchaseSignals: '10-min basket frequency, UPI wallet order value',
+    behaviorSignals: 'Late-night vs morning ordering, instant reorder loops',
+    interestSignals: 'Gourmet snacks, personal care & organic FMCG intent',
+    defaultEndpoint: 'https://cleanroom.swiggy.com/instamart/v1/pact',
+    defaultSchema: 'xdm_experience_event'
+  },
+  {
+    id: 'pact_tata_neu_ajio',
+    name: 'Tata Neu & AJIO Ecosystem',
+    brandKey: 'tata_neu',
+    category: 'Partnerships',
+    type: 'Batch',
+    status: 'Available',
+    actionType: 'Set up',
+    vertical: 'omnichannel-retail.in',
+    pactMode: 'Enterprise Zero-Copy Coalition',
+    description: 'Cross-vertical retail coalition uniting store + online transactions, super-app engagement, and tiered loyalty affinity.',
+    purchaseSignals: 'NeuCoin redemptions, Croma/AJIO omnichannel spend',
+    behaviorSignals: 'Multi-vertical super-app traversal, store check-ins',
+    interestSignals: 'Electronics, luxury retail & travel reward affinity',
+    defaultEndpoint: 'snowflake://coalition.tata-ajio.in/CDP_PACT_SHARE',
+    defaultSchema: 'xdm_individual_profile'
+  }
+];
+
 const SOURCE_CATEGORIES = [
   'XLR8 applications',
+  'Partnerships',
   'Advertising',
   'Analytics',
   'Cloud storage',
@@ -642,6 +758,7 @@ export const SourcesView: React.FC = () => {
     systemMetrics,
     isDemoMode,
     ingestEvent,
+    streamEcommerceEvent,
     addSource,
     addAuditLog,
     addTerminalLog,
@@ -677,6 +794,29 @@ export const SourcesView: React.FC = () => {
   // Quick action popover
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [expandedPactSignals, setExpandedPactSignals] = useState<Record<string, boolean>>({});
+
+  // Multi-step Real-Time Brand Partnership Pact Wizard
+  const [pactModalOpen, setPactModalOpen] = useState(false);
+  const [pactStep, setPactStep] = useState<1 | 2 | 3 | 4>(1);
+  const [selectedPactBrand, setSelectedPactBrand] = useState<CatalogSourceCard | null>(null);
+  const [pactBrandName, setPactBrandName] = useState('');
+  const [pactVertical, setPactVertical] = useState('commerce-partner.in');
+  const [pactAgreementType, setPactAgreementType] = useState('Mutual Clean-Room Data Pact');
+  const [pactEndpoint, setPactEndpoint] = useState('');
+  const [pactSchemaId, setPactSchemaId] = useState('xdm_experience_event');
+  const [includePurchaseData, setIncludePurchaseData] = useState(true);
+  const [includeBehaviorData, setIncludeBehaviorData] = useState(true);
+  const [includeInterestData, setIncludeInterestData] = useState(true);
+  const [ingestInitialSignals, setIngestInitialSignals] = useState(true);
+  const [isFormingPact, setIsFormingPact] = useState(false);
+  const [pactFormationResult, setPactFormationResult] = useState<{
+    brandName: string;
+    latencyMs: number;
+    profileId: string;
+    signals: string;
+    eventId?: string;
+  } | null>(null);
 
   const safeSources = ingestionSources || [];
 
@@ -692,6 +832,9 @@ export const SourcesView: React.FC = () => {
 
   // Filtered catalog cards
   const filteredCatalog = useMemo(() => {
+    if (selectedCategory === 'Partnerships' && !searchQuery.trim()) {
+      return [];
+    }
     return CATALOG_ITEMS.filter(item => {
       // Search match
       if (searchQuery.trim()) {
@@ -721,6 +864,57 @@ export const SourcesView: React.FC = () => {
     });
   }, [searchQuery, sourceFilter, selectedCategory, safeSources]);
 
+  // Filtered India E-Commerce Brand Partnerships (presets + custom brought-in pacts)
+  const filteredPartnerships = useMemo(() => {
+    const customPacts: CatalogSourceCard[] = safeSources
+      .filter(
+        s =>
+          s.id.startsWith('src_pact_') &&
+          !PARTNERSHIP_PACT_BRANDS.some(p => s.id === `src_${p.id}` || p.name.toLowerCase() === s.name.toLowerCase())
+      )
+      .map(s => ({
+        id: s.id,
+        name: s.name,
+        brandKey: s.icon || 'brand_pact',
+        category: 'Partnerships',
+        type: s.type,
+        status: 'Connected',
+        actionType: 'Add data',
+        vertical: 'Custom E-Commerce Partner · India',
+        pactMode: s.authMethod || 'Mutual Clean-Room Data Pact',
+        description: s.description,
+        purchaseSignals: 'Marketplace order basket, frequency & spend value',
+        behaviorSignals: 'Search, wishlist & cart telemetry signals',
+        interestSignals: 'Category propensity & brand affinity profile',
+        defaultEndpoint: s.dataFlowUrl || 'https://cleanroom.partner-india.in/v1/cdp-pact/stream',
+        defaultSchema: s.targetSchemaId || 'xdm_experience_event'
+      }));
+
+    const allPacts = [...customPacts, ...PARTNERSHIP_PACT_BRANDS];
+    const query = searchQuery.trim().toLowerCase();
+    return allPacts.filter(item => {
+      if (sourceFilter === 'my' && !isCatalogCardConnected(item)) {
+        return false;
+      }
+      if (query) {
+        const haystack = [
+          item.name,
+          item.vertical,
+          item.description,
+          item.purchaseSignals,
+          item.behaviorSignals,
+          item.interestSignals,
+          'india partnership pact ecommerce'
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return haystack.includes(query);
+      }
+      return true;
+    });
+  }, [searchQuery, sourceFilter, safeSources]);
+
   // Group by category when viewing all or searching
   const groupedCategories = useMemo(() => {
     if (searchQuery.trim() || sourceFilter === 'my') {
@@ -730,6 +924,9 @@ export const SourcesView: React.FC = () => {
         groups[item.category].push(item);
       });
       return groups;
+    }
+    if (selectedCategory === 'Partnerships') {
+      return {};
     }
     return { [selectedCategory]: filteredCatalog };
   }, [filteredCatalog, searchQuery, sourceFilter, selectedCategory]);
@@ -810,6 +1007,138 @@ export const SourcesView: React.FC = () => {
     addTerminalLog('success', 'SOURCE_ACTIVATE', `Successfully activated source connection: "${trimmedName}"`);
     setWizardOpen(false);
     setActiveTab('Dataflows');
+  };
+
+  const handleOpenPactModal = (brand?: CatalogSourceCard) => {
+    if (brand) {
+      setSelectedPactBrand(brand);
+      setPactBrandName(brand.name);
+      setPactVertical(brand.vertical || 'commerce-partner.in');
+      setPactAgreementType(brand.pactMode || 'Mutual Clean-Room Data Pact');
+      setPactEndpoint(brand.defaultEndpoint);
+      setPactSchemaId(brand.defaultSchema || schemas[0]?.id || 'xdm_experience_event');
+    } else {
+      setSelectedPactBrand(null);
+      setPactBrandName('');
+      setPactVertical('commerce-partner.in');
+      setPactAgreementType('Mutual Clean-Room Data Pact');
+      setPactEndpoint('https://cleanroom.partner-india.in/v1/cdp-pact/stream');
+      setPactSchemaId(schemas[0]?.id || 'xdm_experience_event');
+    }
+    setIncludePurchaseData(true);
+    setIncludeBehaviorData(true);
+    setIncludeInterestData(true);
+    setIngestInitialSignals(true);
+    setIsFormingPact(false);
+    setPactFormationResult(null);
+    setPactStep(1);
+    setPactModalOpen(true);
+    setMenuOpenId(null);
+  };
+
+  const handleActivatePartnershipPact = async () => {
+    const trimmedBrand = pactBrandName.trim() || 'E-Commerce Partner Pact';
+    const targetSchema = schemas.find(s => s.id === pactSchemaId);
+    const activeScopes = [
+      includePurchaseData ? 'Purchase Data' : null,
+      includeBehaviorData ? 'Behavior Data' : null,
+      includeInterestData ? 'Interest Data' : null
+    ].filter(Boolean) as string[];
+
+    const scopeSummary = activeScopes.length > 0 ? activeScopes.join(', ') : 'Profile Metadata';
+
+    setIsFormingPact(true);
+    const startMs = performance.now();
+
+    const newPactSource: IngestionSource = {
+      id: selectedPactBrand ? `src_${selectedPactBrand.id}` : `src_pact_${Date.now().toString(36)}`,
+      name: trimmedBrand,
+      type: selectedPactBrand?.type || 'Streaming',
+      status: 'Healthy',
+      ratePerSec: 18,
+      todayEventCount: ingestInitialSignals ? 1 : 0,
+      latencyMs: 14,
+      description: `${pactAgreementType} (${pactVertical}) · Signals: ${scopeSummary}.`,
+      icon: selectedPactBrand?.brandKey || 'brand_pact',
+      category: 'Commerce & Retail',
+      targetSchemaId: pactSchemaId,
+      targetSchemaName: targetSchema?.name || 'XDM Experience Event',
+      authMethod: selectedPactBrand?.type === 'Batch' ? 'Service Role' : 'OAuth 2.0 Bearer',
+      lastEventReceived: new Date().toISOString(),
+      errorRatePercent: 0,
+      dataFlowUrl: pactEndpoint.trim() || 'https://cleanroom.partner-india.in/v1/cdp-pact/stream'
+    };
+
+    addSource(newPactSource);
+
+    let liveProfileId = 'prof_71z_5521';
+    let liveLatencyMs = 0;
+    let liveEventId: string | undefined;
+
+    if (ingestInitialSignals) {
+      const slug = trimmedBrand.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+      const eventPayload = {
+        eventType: 'Purchase',
+        customer_email: 'aarav.mehta@globalfin.co.uk',
+        firstName: 'Aarav',
+        lastName: 'Mehta',
+        fullName: 'Aarav Mehta',
+        city: 'Bengaluru',
+        partner_pact_brand: trimmedBrand,
+        partner_domain: pactVertical,
+        pact_agreement_type: pactAgreementType,
+        category: 'Electronics & Lifestyle',
+        order_total: includePurchaseData ? 249.0 : 0,
+        shared_signals: scopeSummary,
+        purchase_signals: includePurchaseData ? (selectedPactBrand?.purchaseSignals || 'Marketplace order basket & UPI spend') : undefined,
+        behavior_signals: includeBehaviorData ? (selectedPactBrand?.behaviorSignals || 'Category browsing, wishlist & cart events') : undefined,
+        interest_signals: includeInterestData ? (selectedPactBrand?.interestSignals || 'Brand affinity & high-intent product interests') : undefined,
+        partner_source_slug: slug
+      };
+
+      try {
+        const ack = await streamEcommerceEvent({
+          ...eventPayload,
+          schemaId: pactSchemaId
+        });
+        if (ack?.profileId) liveProfileId = ack.profileId;
+        if (typeof ack?.latencyMs === 'number') liveLatencyMs = ack.latencyMs;
+        if (ack?.eventId) liveEventId = ack.eventId;
+      } catch {
+        const localRes = ingestEvent(eventPayload, 'Web SDK', pactSchemaId);
+        if (localRes?.profileId) liveProfileId = localRes.profileId;
+      }
+    }
+
+    if (!liveLatencyMs) {
+      liveLatencyMs = Number(Math.max(2.1, performance.now() - startMs).toFixed(1));
+    }
+
+    addAuditLog({
+      userId: 'usr_admin_session@xlr8.cdp',
+      userName: 'Platform Admin',
+      userRole: 'Super Admin',
+      category: 'Partner Clean-Room Pact',
+      action: 'Activated E-Commerce Brand Partnership Pact',
+      targetEntity: `Partner: ${trimmedBrand}`,
+      status: 'SUCCESS',
+      ipAddress: '10.24.0.1',
+      client: 'XLR8 Partner Exchange',
+      summary: `Established ${pactAgreementType} with ${trimmedBrand} sharing ${scopeSummary}.`,
+      complianceFlags: ['DPDP Act Consent Verified', 'SHA-256 Clean-Room Pact']
+    });
+
+    addTerminalLog('success', 'PARTNERSHIP_PACT', `Formed real-time brand pact with "${trimmedBrand}" (${scopeSummary})`);
+
+    setIsFormingPact(false);
+    setPactFormationResult({
+      brandName: trimmedBrand,
+      latencyMs: liveLatencyMs,
+      profileId: liveProfileId,
+      signals: scopeSummary,
+      eventId: liveEventId
+    });
+    setPactStep(4);
   };
 
   const handleCopy = (id: string, text: string) => {
@@ -982,7 +1311,12 @@ export const SourcesView: React.FC = () => {
                   if (cards.length === 0) return null;
                   return (
                     <div key={catName}>
-                      <h2 className="text-sm font-bold text-[#2C2C2C] mb-4">{catName}</h2>
+                      <h2 className="rounded-xl px-5 py-3 mb-4 bg-gradient-to-r from-[#051636] via-[#0A2B60] to-[#1460C4] border border-[#0E4DA4] text-sm font-bold text-white shadow-2xs flex items-center justify-between">
+                        <span>{catName}</span>
+                        <span className="text-[11px] font-medium text-blue-100 tabular-nums">
+                          {cards.length} {cards.length === 1 ? 'Connector' : 'Connectors'}
+                        </span>
+                      </h2>
 
                       {/* 3 to 4 column grid of cards matching Image 1 */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
@@ -1074,7 +1408,207 @@ export const SourcesView: React.FC = () => {
                   );
                 })}
 
-                {filteredCatalog.length === 0 && (
+                {/* Dedicated India E-Commerce Brand Partnerships Section inside the focused Catalog panel */}
+                {(selectedCategory === 'Partnerships' || filteredPartnerships.length > 0) && (
+                  <div className={Object.keys(groupedCategories).length > 0 ? 'pt-2' : ''}>
+                    <div className="rounded-xl px-5 py-3.5 mb-4 bg-gradient-to-r from-[#051636] via-[#0A2B60] to-[#1460C4] border border-[#0E4DA4] text-white shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <div className="w-8 h-8 rounded-lg bg-white/15 border border-white/25 flex items-center justify-center text-white shrink-0 mt-0.5">
+                          <Handshake className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h2 className="text-sm font-bold text-white">
+                              Brand Partnerships (India E-Commerce Data Pact)
+                            </h2>
+                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-white/15 text-blue-100 border border-white/25">
+                              Purchase · Behavior · Interest
+                            </span>
+                          </div>
+                          <p className="text-xs text-blue-100 mt-0.5">
+                            Establish clean-room data pacts with major Indian e-commerce brands to enrich audience purchase history, behavioral signals, and category interests.
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleOpenPactModal()}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white hover:bg-[#F2F4F7] text-[#0D66D0] border border-white/25 text-xs font-semibold shadow-2xs transition-colors shrink-0 cursor-pointer self-start sm:self-center"
+                      >
+                        <Plus className="w-3.5 h-3.5 text-[#1473E6]" />
+                        <span>Bring In Brand Pact</span>
+                      </button>
+                    </div>
+
+                    {filteredPartnerships.length > 0 ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-start">
+                        {filteredPartnerships.map(brand => {
+                          const isConnected = isCatalogCardConnected(brand);
+                          const isSignalsOpen = Boolean(expandedPactSignals[brand.id]);
+                          return (
+                            <div
+                              key={brand.id}
+                              className={`bg-[#FFFFFF] border rounded-xl p-4 flex flex-col justify-between shadow-2xs transition-all relative ${
+                                isConnected
+                                  ? 'border-[#93C5FD] hover:border-[#1473E6]'
+                                  : 'border-[#E5E7EB] hover:border-[#93C5FD]'
+                              }`}
+                            >
+                              <div className="space-y-3">
+                                <div className="flex items-start space-x-3">
+                                  <BrandIcon name={brand.brandKey} className="w-10 h-10 shrink-0" />
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <h3 className="text-sm font-bold text-[#1E2229] leading-snug truncate">
+                                        {brand.name}
+                                      </h3>
+                                      {isConnected && (
+                                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#E0F2FE] text-[#0369A1] shrink-0">
+                                          Pact Active
+                                        </span>
+                                      )}
+                                    </div>
+                                    <span className="inline-block px-2 py-0.5 mt-1 rounded bg-[#F1F5F9] border border-[#E2E8F0] text-[11px] font-mono font-medium text-[#0D66D0] truncate max-w-full">
+                                      {brand.vertical}
+                                    </span>
+                                    <p className="text-[11px] text-[#334155] line-clamp-2 mt-1.5 leading-snug">
+                                      {brand.description}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                {/* Data Pact Signals Accordion (collapsed by default) */}
+                                <div className="rounded-lg bg-[#F8FAFC] border border-[#E9EEF5] overflow-hidden">
+                                  <button
+                                    type="button"
+                                    aria-expanded={isSignalsOpen}
+                                    onClick={() =>
+                                      setExpandedPactSignals(prev => ({
+                                        ...prev,
+                                        [brand.id]: !prev[brand.id]
+                                      }))
+                                    }
+                                    className="w-full flex items-center justify-between px-3 py-1.5 text-[11px] font-semibold text-[#1473E6] hover:bg-[#F1F5F9] transition-colors cursor-pointer"
+                                  >
+                                    <span>Read More</span>
+                                    <ChevronDown
+                                      className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                                        isSignalsOpen ? 'rotate-180' : ''
+                                      }`}
+                                    />
+                                  </button>
+
+                                  {isSignalsOpen && (
+                                    <div className="px-2.5 pb-2.5 pt-2 border-t border-[#E9EEF5] space-y-1.5 text-[11px]">
+                                      <div className="flex items-start gap-1.5 text-[#1E2229]">
+                                        <ShoppingBag className="w-3.5 h-3.5 text-[#1473E6] shrink-0 mt-0.5" />
+                                        <span className="leading-tight">
+                                          <strong className="font-semibold text-[#0F172A]">Purchase:</strong> {brand.purchaseSignals}
+                                        </span>
+                                      </div>
+                                      <div className="flex items-start gap-1.5 text-[#1E2229]">
+                                        <MousePointerClick className="w-3.5 h-3.5 text-[#0284C7] shrink-0 mt-0.5" />
+                                        <span className="leading-tight">
+                                          <strong className="font-semibold text-[#0F172A]">Behavior:</strong> {brand.behaviorSignals}
+                                        </span>
+                                      </div>
+                                      <div className="flex items-start gap-1.5 text-[#1E2229]">
+                                        <Sparkles className="w-3.5 h-3.5 text-[#0A3D82] shrink-0 mt-0.5" />
+                                        <span className="leading-tight">
+                                          <strong className="font-semibold text-[#0F172A]">Interest:</strong> {brand.interestSignals}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="flex items-center justify-between pt-3 mt-3 border-t border-[#F2F4F7]">
+                                <span className="text-[10px] font-medium text-[#64748B] truncate pr-2">
+                                  {brand.pactMode}
+                                </span>
+
+                                <div className="flex items-center space-x-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenPactModal(brand)}
+                                    className="px-3.5 py-1 rounded-full border border-[#D5D5D5] hover:border-[#1473E6] hover:bg-[#EBF3FC] text-xs font-semibold text-[#2C2C2C] hover:text-[#0D66D0] transition-all shadow-2xs cursor-pointer"
+                                  >
+                                    {isConnected ? 'Sync Pact' : 'Form Pact'}
+                                  </button>
+
+                                  <div className="relative">
+                                    <button
+                                      type="button"
+                                      onClick={() => setMenuOpenId(menuOpenId === brand.id ? null : brand.id)}
+                                      className="p-1 rounded-full hover:bg-[#F2F4F7] text-[#1E2229] hover:text-[#2C2C2C] transition-colors cursor-pointer"
+                                    >
+                                      <MoreHorizontal className="w-4 h-4" />
+                                    </button>
+
+                                    {menuOpenId === brand.id && (
+                                      <div className="absolute right-0 bottom-full mb-1 w-48 bg-[#FFFFFF] border border-[#E1E5EA] rounded-lg shadow-lg py-1 z-30 text-xs">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenPactModal(brand)}
+                                          className="w-full text-left px-3 py-1.5 hover:bg-[#F2F4F7] text-[#2C2C2C]"
+                                        >
+                                          Configure brand pact
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            handleCopy(brand.id, brand.defaultEndpoint);
+                                            setMenuOpenId(null);
+                                          }}
+                                          className="w-full text-left px-3 py-1.5 hover:bg-[#F2F4F7] text-[#2C2C2C]"
+                                        >
+                                          {copiedId === brand.id ? 'Copied endpoint!' : 'Copy clean-room endpoint'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setSimulatorOpen(true);
+                                            setMenuOpenId(null);
+                                          }}
+                                          className="w-full text-left px-3 py-1.5 hover:bg-[#F2F4F7] text-[#2C2C2C]"
+                                        >
+                                          Test signal ingestion
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="text-center py-10 bg-[#F9FAFB] rounded-xl border border-dashed border-[#E1E5EA] space-y-2">
+                        <Handshake className="w-7 h-7 text-[#1473E6] mx-auto" />
+                        <p className="text-xs font-semibold text-[#2C2C2C]">
+                          {sourceFilter === 'my'
+                            ? 'No active India e-commerce brand pacts yet'
+                            : 'No matching brand partnerships'}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (sourceFilter === 'my') setSourceFilter('all');
+                            else handleOpenPactModal();
+                          }}
+                          className="px-3.5 py-1.5 rounded-full bg-[#1473E6] hover:bg-[#0D66D0] text-white text-xs font-semibold cursor-pointer"
+                        >
+                          {sourceFilter === 'my' ? 'Browse India Brand Pacts' : 'Bring In Custom Brand Pact'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {filteredCatalog.length === 0 && filteredPartnerships.length === 0 && (
                   <div className="text-center py-16 bg-[#F9FAFB] rounded-xl border border-dashed border-[#E1E5EA] space-y-3">
                     <Search className="w-8 h-8 text-[#1473E6] mx-auto" />
                     <h3 className="text-sm font-bold text-[#2C2C2C]">
@@ -1452,6 +1986,365 @@ export const SourcesView: React.FC = () => {
                   Activate Dataflow
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= CLEAN MULTI-STEP REAL-TIME BRAND PACT WIZARD ================= */}
+      {pactModalOpen && (
+        <div className="fixed inset-0 bg-black/45 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-[#DCE3EE] max-w-lg w-full overflow-hidden flex flex-col">
+            {/* Minimalist Gradient Header + Step Indicator */}
+            <div className="px-6 py-4 bg-gradient-to-r from-[#051636] via-[#0A2B60] to-[#1460C4] text-white flex items-center justify-between">
+              <div className="flex items-center space-x-3">
+                <BrandIcon name={selectedPactBrand?.brandKey || 'brand_pact'} className="w-8 h-8" />
+                <div>
+                  <h3 className="text-sm font-bold text-white">
+                    {pactBrandName.trim() || 'Form Brand Partnership Pact'}
+                  </h3>
+                  <p className="text-[11px] text-blue-100">
+                    {pactStep < 4 ? `Step ${pactStep} of 3` : 'Real-Time Pact Active'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPactModalOpen(false)}
+                className="text-white/80 hover:text-white text-sm font-bold p-1 cursor-pointer"
+                aria-label="Close pact wizard"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Clean Step Progress Bar */}
+            {pactStep < 4 && (
+              <div className="px-6 py-3 bg-[#F8FAFC] border-b border-[#E9EEF5] flex items-center justify-between text-[11px]">
+                {[
+                  { num: 1, label: 'Partner & Pact' },
+                  { num: 2, label: 'Data Signals' },
+                  { num: 3, label: 'Form Real-Time Pact' }
+                ].map((step, i) => {
+                  const isCurrent = pactStep === step.num;
+                  const isDone = pactStep > step.num;
+                  return (
+                    <React.Fragment key={step.num}>
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold transition-colors ${
+                            isDone
+                              ? 'bg-[#059669] text-white'
+                              : isCurrent
+                              ? 'bg-[#1473E6] text-white'
+                              : 'bg-[#E2E8F0] text-[#64748B]'
+                          }`}
+                        >
+                          {isDone ? '✓' : step.num}
+                        </span>
+                        <span
+                          className={`font-semibold ${
+                            isCurrent ? 'text-[#0F172A]' : isDone ? 'text-[#059669]' : 'text-[#64748B]'
+                          }`}
+                        >
+                          {step.label}
+                        </span>
+                      </div>
+                      {i < 2 && <div className="flex-1 h-px bg-[#DCE3EE] mx-2.5" />}
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Step Body */}
+            <div className="p-6 text-xs min-h-[250px] flex flex-col justify-between">
+              {pactStep === 1 && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="font-semibold text-[#1E2229] block mb-1">Partner Brand</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Flipkart, Zepto, Lenskart"
+                        value={pactBrandName}
+                        onChange={e => setPactBrandName(e.target.value)}
+                        className="w-full px-3 py-2 border border-[#D5D5D5] rounded-lg text-xs focus:border-[#1473E6] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold text-[#1E2229] block mb-1">Category Domain</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. horizontal-marketplace.in"
+                        value={pactVertical}
+                        onChange={e => setPactVertical(e.target.value)}
+                        className="w-full px-3 py-2 border border-[#D5D5D5] rounded-lg text-xs font-mono text-[#0D66D0] focus:border-[#1473E6] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="font-semibold text-[#1E2229] block mb-2">Choose Pact Structure</label>
+                    <div className="space-y-2">
+                      {[
+                        {
+                          title: 'Mutual Clean-Room Data Pact',
+                          desc: 'Zero-PII SHA-256 identity matching with consent gating.'
+                        },
+                        {
+                          title: 'Real-Time Signal Exchange',
+                          desc: 'Sub-second event stream sync directly into Customer 360.'
+                        },
+                        {
+                          title: 'Zero-Copy Warehouse Coalition',
+                          desc: 'Federated query sharing without moving raw customer tables.'
+                        }
+                      ].map(opt => {
+                        const selected = pactAgreementType === opt.title;
+                        return (
+                          <button
+                            key={opt.title}
+                            type="button"
+                            onClick={() => setPactAgreementType(opt.title)}
+                            className={`w-full text-left p-3 rounded-xl border transition-all cursor-pointer ${
+                              selected
+                                ? 'border-[#1473E6] bg-[#EFF6FF]'
+                                : 'border-[#E1E5EA] hover:border-[#93C5FD] bg-white'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="font-semibold text-[#0F172A]">{opt.title}</span>
+                              <span
+                                className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center ${
+                                  selected ? 'border-[#1473E6] bg-[#1473E6]' : 'border-[#CBD5E1]'
+                                }`}
+                              >
+                                {selected && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-[#64748B] mt-0.5">{opt.desc}</p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {pactStep === 2 && (
+                <div className="space-y-3">
+                  <p className="text-[11px] text-[#4B5563]">
+                    Select the audience telemetry layers to exchange with{' '}
+                    <strong className="text-[#0F172A]">{pactBrandName.trim() || 'this partner'}</strong>:
+                  </p>
+
+                  {[
+                    {
+                      label: 'Purchase Data',
+                      desc: selectedPactBrand?.purchaseSignals || 'Order frequency, UPI/card spend & basket value',
+                      checked: includePurchaseData,
+                      toggle: () => setIncludePurchaseData(v => !v),
+                      icon: <ShoppingBag className="w-4 h-4 text-[#1473E6]" />
+                    },
+                    {
+                      label: 'Behavior Data',
+                      desc: selectedPactBrand?.behaviorSignals || 'Search queries, wishlist saves & cart telemetry',
+                      checked: includeBehaviorData,
+                      toggle: () => setIncludeBehaviorData(v => !v),
+                      icon: <MousePointerClick className="w-4 h-4 text-[#0284C7]" />
+                    },
+                    {
+                      label: 'Interest Data',
+                      desc: selectedPactBrand?.interestSignals || 'Category affinity, brand propensity & festive intent',
+                      checked: includeInterestData,
+                      toggle: () => setIncludeInterestData(v => !v),
+                      icon: <Sparkles className="w-4 h-4 text-[#0A3D82]" />
+                    }
+                  ].map(sig => (
+                    <button
+                      key={sig.label}
+                      type="button"
+                      onClick={sig.toggle}
+                      className={`w-full text-left flex items-start gap-3 p-3 rounded-xl border transition-all cursor-pointer ${
+                        sig.checked
+                          ? 'border-[#1473E6] bg-[#F8FBFF]'
+                          : 'border-[#E1E5EA] bg-white opacity-75'
+                      }`}
+                    >
+                      <div className="mt-0.5 shrink-0">{sig.icon}</div>
+                      <div className="flex-1 min-w-0">
+                        <span className="font-semibold text-[#0F172A] block">{sig.label}</span>
+                        <span className="text-[11px] text-[#64748B] block mt-0.5">{sig.desc}</span>
+                      </div>
+                      <div
+                        className={`w-4 h-4 mt-0.5 rounded flex items-center justify-center text-[10px] font-bold shrink-0 ${
+                          sig.checked ? 'bg-[#1473E6] text-white' : 'border border-[#CBD5E1] bg-white'
+                        }`}
+                      >
+                        {sig.checked && '✓'}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {pactStep === 3 && (
+                <div className="space-y-4">
+                  <div className="rounded-xl border border-[#DCE3EE] bg-[#F8FAFC] p-4 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] text-[#64748B]">Partner Brand</span>
+                      <span className="font-bold text-[#0F172A]">{pactBrandName.trim() || 'E-Commerce Partner Pact'}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] text-[#64748B]">Domain Vertical</span>
+                      <span className="font-mono text-[11px] text-[#0D66D0]">{pactVertical}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] text-[#64748B]">Pact Model</span>
+                      <span className="font-medium text-[#1E2229]">{pactAgreementType}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] text-[#64748B]">Shared Signals</span>
+                      <span className="font-semibold text-[#1473E6]">
+                        {[
+                          includePurchaseData ? 'Purchase' : null,
+                          includeBehaviorData ? 'Behavior' : null,
+                          includeInterestData ? 'Interest' : null
+                        ]
+                          .filter(Boolean)
+                          .join(' · ') || 'Profile Metadata'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <label className="flex items-center gap-2.5 p-3 rounded-xl border border-[#E1E5EA] bg-white text-[11px] font-medium text-[#1E2229] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ingestInitialSignals}
+                      onChange={e => setIngestInitialSignals(e.target.checked)}
+                      className="text-[#1473E6]"
+                    />
+                    <span>Stream live partner audience enrichment event right after handshake</span>
+                  </label>
+                </div>
+              )}
+
+              {pactStep === 4 && pactFormationResult && (
+                <div className="py-2 text-center space-y-4">
+                  <div className="w-11 h-11 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#059669] flex items-center justify-center mx-auto">
+                    <CheckCircle2 className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h4 className="text-base font-bold text-[#0F172A]">Real-Time Pact Formed</h4>
+                    <p className="text-xs text-[#4B5563] mt-1">
+                      <strong>{pactFormationResult.brandName}</strong> is now live and streaming into Customer 360.
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-[#DCE3EE] bg-[#F8FAFC] p-3.5 text-left space-y-1.5 text-[11px]">
+                    <div className="flex justify-between">
+                      <span className="text-[#64748B]">Handshake Latency</span>
+                      <span className="font-mono font-semibold text-[#059669]">{pactFormationResult.latencyMs} ms</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#64748B]">Enriched Profile</span>
+                      <span className="font-mono font-semibold text-[#0F172A]">{pactFormationResult.profileId}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#64748B]">Active Signals</span>
+                      <span className="font-semibold text-[#1473E6]">{pactFormationResult.signals}</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Minimalist Footer Actions */}
+            <div className="px-6 py-3.5 border-t border-[#E1E5EA] bg-[#F8FAFC] flex items-center justify-between">
+              {pactStep === 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setPactModalOpen(false)}
+                    className="px-3.5 py-1.5 rounded-lg text-[#4B5563] hover:text-[#0F172A] text-xs font-medium cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPactStep(2)}
+                    disabled={!pactBrandName.trim() && !selectedPactBrand}
+                    className="px-4 py-1.5 rounded-lg bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    Next: Data Signals →
+                  </button>
+                </>
+              )}
+
+              {pactStep === 2 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setPactStep(1)}
+                    className="px-3.5 py-1.5 rounded-lg text-[#4B5563] hover:text-[#0F172A] text-xs font-medium cursor-pointer"
+                  >
+                    ← Back
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPactStep(3)}
+                    disabled={!includePurchaseData && !includeBehaviorData && !includeInterestData}
+                    className="px-4 py-1.5 rounded-lg bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    Next: Review & Form Pact →
+                  </button>
+                </>
+              )}
+
+              {pactStep === 3 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setPactStep(2)}
+                    disabled={isFormingPact}
+                    className="px-3.5 py-1.5 rounded-lg text-[#4B5563] hover:text-[#0F172A] text-xs font-medium cursor-pointer"
+                  >
+                    ← Back
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleActivatePartnershipPact}
+                    disabled={isFormingPact}
+                    className="px-4 py-1.5 rounded-lg bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-60 text-white text-xs font-semibold shadow-2xs transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Zap className={`w-3.5 h-3.5 ${isFormingPact ? 'animate-spin' : ''}`} />
+                    <span>{isFormingPact ? 'Forming Real-Time Pact...' : 'Form Real-Time Pact'}</span>
+                  </button>
+                </>
+              )}
+
+              {pactStep === 4 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPactModalOpen(false);
+                      setActiveTab('Dataflows');
+                    }}
+                    className="px-3.5 py-1.5 rounded-lg border border-[#D5D5D5] bg-white hover:bg-[#F1F5F9] text-[#1E2229] text-xs font-semibold cursor-pointer"
+                  >
+                    Inspect Dataflows
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPactModalOpen(false)}
+                    className="px-4 py-1.5 rounded-lg bg-[#1473E6] hover:bg-[#0D66D0] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>

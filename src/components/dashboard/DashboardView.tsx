@@ -258,7 +258,7 @@ export const DashboardView: React.FC = () => {
                       <div className="flex items-center space-x-2.5">
                         {profile.avatarUrl ? (
                           <img
-                            src={resolveAvatarUrl(profile.avatarUrl, profile.id)}
+                            src={resolveAvatarUrl(profile.avatarUrl, profile.id, profile.unifiedName)}
                             alt={profile.unifiedName}
                             referrerPolicy="no-referrer"
                             className="w-7 h-7 rounded-full object-cover border border-[#E1E5EA]"

@@ -157,7 +157,7 @@ const DESTINATION_CATALOG: CatalogDestinationCard[] = [
   {
     id: 'google_customer_match',
     name: 'Google Customer Match (Google Ads)',
-    brandKey: 'google_ads',
+    brandKey: 'google',
     type: 'Connection',
     category: 'Advertising',
     status: 'Available',

@@ -72,6 +72,8 @@ import {
   recomputeAudiencesForSingleProfile
 } from '../utils/audienceEvaluator';
 import { CUSTOMER_AVATAR_PATHS } from '../utils/avatarResolver';
+import { getDeterministicAvatarForPerson } from '../utils/avatarDirectory';
+import { deduplicateProfiles } from '../utils/profileDeduplication';
 
 interface IngestionResult {
   success: boolean;
@@ -220,6 +222,7 @@ interface CDPContextType {
   loadDemoSources: () => void;
   resetToFreshSandbox: () => void;
   resetToDefaults: () => void;
+  resetLiveEventsStats: () => Promise<void>;
   addTerminalLog: (level: LiveTerminalLog['level'], tag: string, message: string, meta?: Record<string, any>) => void;
   dlq: DeadLetterQueueItem[];
   isLiveStreamConnected: boolean;
@@ -870,7 +873,7 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                 (data.data?.dlq?.length || 0) > 0 ||
                 (data.data?.syncLogs?.length || 0) > 0;
               if (hasServerData) {
-                if (data.data?.profiles) setProfiles(data.data.profiles);
+                if (data.data?.profiles) setProfiles(deduplicateProfiles(data.data.profiles));
                 if (data.data?.dlq) setDlq(data.data.dlq);
                 if (data.data?.syncLogs) setSyncLogs(data.data.syncLogs);
               }
@@ -905,9 +908,11 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                     events: mergedEvents
                   };
 
-                  const nextProfiles = existingProf
-                    ? prev.map(p => (p.id === mergedProfile.id ? mergedProfile : p))
-                    : [mergedProfile, ...prev];
+                  const nextProfiles = deduplicateProfiles(
+                    existingProf
+                      ? prev.map(p => (p.id === mergedProfile.id ? mergedProfile : p))
+                      : [mergedProfile, ...prev]
+                  );
 
                   setAudiences(prevAuds => {
                     if (prevAuds.length === 0) return prevAuds;
@@ -1042,7 +1047,7 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                 addTerminalLog('success', 'EGRESS-SYNC', `Outbound Activation dispatched to ${data.log.destinationName}`);
               }
             } else if (data.type === 'state:reset') {
-              if (data.data?.profiles) setProfiles(data.data.profiles);
+              if (data.data?.profiles) setProfiles(deduplicateProfiles(data.data.profiles));
               if (data.data?.dlq) setDlq(data.data.dlq);
               if (data.data?.databricks) setDatabricksStatus(data.data.databricks);
               if (Array.isArray(data.data?.streamEvents)) setStreamEvents([...data.data.streamEvents].reverse());
@@ -1052,6 +1057,9 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               setSyncLogs([]);
               setStreamEvents([]);
               if (data.data?.databricks) setDatabricksStatus(data.data.databricks);
+            } else if (data.type === 'live_events:reset') {
+              setStreamEvents([]);
+              if (data.databricks) setDatabricksStatus(data.databricks);
             }
           } catch (e) {
             // ignore
@@ -1229,17 +1237,52 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (crmId) extractedIdentifiers.push({ type: 'crmId', value: crmId });
     if (deviceToken) extractedIdentifiers.push({ type: 'device', value: deviceToken });
 
-    // Step 2: Deterministic Identity Resolution (Graph Search)
-    let matchingProfiles = profiles.filter(p => {
+    const isAnonEmail = (val?: string) =>
+      !val ||
+      val.toLowerCase().includes('anonymous@') ||
+      val.toLowerCase().includes('@unregistered.guest') ||
+      val.toLowerCase().includes('visitor.stream');
+
+    // Step 2: Deterministic Identity Resolution (Graph Search without cross-customer cookie collisions)
+    const strongMatches = profiles.filter(p => {
+      if (email && p.primaryEmail?.toLowerCase() === email) return true;
       return p.identities.some(ident => {
-        if (ident.type === 'email' && email && ident.value.toLowerCase() === email) return true;
-        if (ident.type === 'cookie' && cookieId && ident.value === cookieId) return true;
-        if (ident.type === 'phone' && phone && ident.value === phone) return true;
-        if (ident.type === 'crmId' && crmId && ident.value === crmId) return true;
-        if (ident.type === 'device' && deviceToken && ident.value === deviceToken) return true;
+        if (ident.type === 'email' && email && ident.value.toLowerCase() === email) {
+          return isAnonEmail(p.primaryEmail) || p.primaryEmail.toLowerCase() === email;
+        }
+        if (ident.type === 'crmId' && crmId && ident.value === crmId) {
+          return !email || isAnonEmail(p.primaryEmail) || p.primaryEmail.toLowerCase() === email;
+        }
+        if (ident.type === 'phone' && phone && ident.value === phone) {
+          return !email || isAnonEmail(p.primaryEmail) || p.primaryEmail.toLowerCase() === email;
+        }
         return false;
       });
     });
+
+    const weakMatches = profiles.filter(p => {
+      if (strongMatches.some(sm => sm.id === p.id)) return false;
+      const matchesCookieOrDevice = p.identities.some(ident => {
+        if (ident.type === 'cookie' && cookieId && ident.value === cookieId) return true;
+        if (ident.type === 'device' && deviceToken && ident.value === deviceToken) return true;
+        return false;
+      });
+      if (!matchesCookieOrDevice) return false;
+      if (email && !isAnonEmail(p.primaryEmail) && p.primaryEmail.toLowerCase() !== email) {
+        return false;
+      }
+      return true;
+    });
+
+    let matchingProfiles: CustomerProfile[] = [];
+    if (email || crmId || phone) {
+      const anonWeakMatches = weakMatches.filter(p => isAnonEmail(p.primaryEmail));
+      matchingProfiles = [...strongMatches, ...anonWeakMatches];
+    } else {
+      matchingProfiles = weakMatches.length > 1
+        ? [[...weakMatches].sort((a, b) => Date.parse(b.lastActiveAt || b.createdAt) - Date.parse(a.lastActiveAt || a.createdAt))[0]]
+        : weakMatches;
+    }
 
     let targetProfile: CustomerProfile;
     let isNew = false;
@@ -1367,7 +1410,15 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       // NO MATCH: Create new unified profile
       isNew = true;
       const newId = `prof_${Math.random().toString(36).substring(2, 6)}_${Math.floor(1000 + Math.random() * 9000)}`;
-      const displayName = email ? email.split('@')[0].replace('.', ' ') : (raw.fullName || (raw.firstName ? `${raw.firstName} ${raw.lastName || ''}`.trim() : `Anonymous Visitor (${cookieId.slice(-4) || 'Guest'})`));
+      const formattedEmailName = email
+        ? email
+            .split('@')[0]
+            .replace(/[._-]+/g, ' ')
+            .replace(/\d+/g, '')
+            .trim()
+            .replace(/\b\w/g, (ch: string) => ch.toUpperCase())
+        : '';
+      const displayName = raw.fullName || (raw.firstName ? `${raw.firstName} ${raw.lastName || ''}`.trim() : (formattedEmailName || `Anonymous Visitor (${cookieId.slice(-4) || 'Guest'})`));
       
       const createdNodes: IdentityNode[] = extractedIdentifiers.map((ident, idx) => ({
         id: `id_${ident.type}_${Date.now()}_${idx}`,
@@ -1393,9 +1444,8 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const initialTier = raw.customer_tier || raw.customerTier || (initialSpend > 2000 ? 'Platinum' : initialSpend > 800 ? 'Gold' : 'Bronze');
       const churnBand = raw.churn_risk === 'High' ? 'High' : raw.churn_risk === 'Medium' ? 'Medium' : 'Low';
 
-      const usedAvatars = new Set(profiles.map(p => p.avatarUrl).filter(Boolean));
       const availableAvatar = email || raw.fullName || raw.firstName
-        ? CUSTOMER_AVATAR_PATHS.find(path => !usedAvatars.has(path))
+        ? getDeterministicAvatarForPerson(displayName)
         : undefined;
 
       targetProfile = {
@@ -2872,11 +2922,18 @@ ${isZeroCopy ? "JOIN ENTERPRISE_DW.PUBLIC.CUSTOMER_360_VIEW dw ON p.primary_emai
     let addedCount = 0;
     setProfiles(prev => {
       const existingIds = new Set(prev.map(p => p.id));
-      const missingSeedProfiles = INITIAL_PROFILES.filter(p => !existingIds.has(p.id));
+      const existingEmails = new Set(prev.map(p => p.primaryEmail?.toLowerCase()).filter(Boolean));
+      const existingNames = new Set(prev.map(p => p.unifiedName?.trim().toLowerCase()).filter(Boolean));
+
+      const missingSeedProfiles = INITIAL_PROFILES.filter(p =>
+        !existingIds.has(p.id) &&
+        !existingEmails.has(p.primaryEmail?.toLowerCase()) &&
+        !existingNames.has(p.unifiedName?.trim().toLowerCase())
+      );
 
       if (missingSeedProfiles.length > 0) {
         addedCount = missingSeedProfiles.length;
-        const merged = [...prev, ...missingSeedProfiles];
+        const merged = deduplicateProfiles([...prev, ...missingSeedProfiles]);
         if (audiences.length > 0) {
           const synced = recomputeAllAudiencesAndProfiles(merged, audiences);
           setAudiences(synced.audiences);
@@ -2885,25 +2942,37 @@ ${isZeroCopy ? "JOIN ENTERPRISE_DW.PUBLIC.CUSTOMER_360_VIEW dw ON p.primary_emai
         return merged;
       }
 
-      // If seed profiles are already loaded, generate an additional unique profile
+      // If seed profiles are already loaded, generate an additional unique profile (skipping already-present names)
       const syntheticRoster = [
         { first: 'Nadia', last: 'Al-Mansoor', city: 'Dubai', country: 'AE', tier: 'Platinum' as const, spend: 4620 },
         { first: 'Lucas', last: 'Bergstrom', city: 'Stockholm', country: 'SE', tier: 'Gold' as const, spend: 1980 },
         { first: 'Priya', last: 'Nair', city: 'Singapore', country: 'SG', tier: 'VIP' as const, spend: 6850 },
         { first: 'Mateo', last: 'Silva', city: 'Sao Paulo', country: 'BR', tier: 'Silver' as const, spend: 740 },
-        { first: 'Hannah', last: 'OConnor', city: 'Dublin', country: 'IE', tier: 'Gold' as const, spend: 2340 }
+        { first: 'Hannah', last: 'OConnor', city: 'Dublin', country: 'IE', tier: 'Gold' as const, spend: 2340 },
+        { first: 'Liam', last: 'Chen', city: 'Toronto', country: 'CA', tier: 'Gold' as const, spend: 1640 },
+        { first: 'Maya', last: 'Patel', city: 'London', country: 'UK', tier: 'Platinum' as const, spend: 3120 },
+        { first: 'Daniel', last: 'Kim', city: 'Seoul', country: 'KR', tier: 'Silver' as const, spend: 920 }
       ];
-      const nextIdx = prev.length % syntheticRoster.length;
-      const spec = syntheticRoster[nextIdx];
+      const availableRoster = syntheticRoster.filter(
+        r => !existingNames.has(`${r.first} ${r.last}`.toLowerCase())
+      );
+      const spec = availableRoster[0] || {
+        first: `Alex`,
+        last: `Mercer`,
+        city: 'Austin',
+        country: 'US',
+        tier: 'Gold' as const,
+        spend: 1250
+      };
       const nowIso = new Date().toISOString();
       const suffix = Math.floor(1000 + Math.random() * 9000);
+      const candidateName = availableRoster.length > 0 ? `${spec.first} ${spec.last}` : `${spec.first} ${spec.last} ${suffix}`;
       const newId = `prof_gen_${suffix}`;
-      const usedAvatars = new Set(prev.map(p => p.avatarUrl).filter(Boolean));
-      const unusedAvatar = CUSTOMER_AVATAR_PATHS.find(path => !usedAvatars.has(path));
+      const unusedAvatar = getDeterministicAvatarForPerson(candidateName) || CUSTOMER_AVATAR_PATHS[0];
 
       const syntheticProfile: CustomerProfile = {
         id: newId,
-        unifiedName: `${spec.first} ${spec.last}`,
+        unifiedName: candidateName,
         primaryEmail: `${spec.first.toLowerCase()}.${spec.last.toLowerCase().replace(/[^a-z]/g, '')}${suffix}@enterprise.io`,
         primaryPhone: `+1-415-555-${suffix}`,
         avatarUrl: unusedAvatar,
@@ -3149,6 +3218,20 @@ ${isZeroCopy ? "JOIN ENTERPRISE_DW.PUBLIC.CUSTOMER_360_VIEW dw ON p.primary_emai
         addSource,
         loadDemoSources,
         resetToFreshSandbox,
+        resetLiveEventsStats: async () => {
+          try {
+            const res = await fetch('/api/v1/live-events/reset', { method: 'POST' });
+            setStreamEvents([]);
+            if (res.ok) {
+              const data = await res.json();
+              if (data?.databricks) {
+                setDatabricksStatus(data.databricks);
+              }
+            }
+          } catch {
+            setStreamEvents([]);
+          }
+        },
         systemMetrics: {
           ratePerSec: sources.reduce((sum, s) => sum + s.ratePerSec, 0),
           kafkaLatencyMs: sources.length > 0 ? 2.4 : 0,

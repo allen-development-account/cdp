@@ -212,7 +212,7 @@ export const ProfileExplorerView: React.FC = () => {
                       <div className="flex items-center space-x-2.5">
                         {p.avatarUrl ? (
                           <img
-                            src={resolveAvatarUrl(p.avatarUrl, p.id)}
+                            src={resolveAvatarUrl(p.avatarUrl, p.id, p.unifiedName)}
                             alt={p.unifiedName}
                             referrerPolicy="no-referrer"
                             className="w-7 h-7 rounded-full object-cover border border-[#E1E5EA] shrink-0"

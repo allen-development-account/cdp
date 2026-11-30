@@ -77,17 +77,28 @@ export const LiveEcommerceStorefrontView: React.FC = () => {
     return `/storefront?${qs.toString()}`;
   };
 
+  const getCustomerScopedEcid = (email: string) => {
+    const clean = email.trim().toLowerCase();
+    const slug = clean.replace(/[^a-z0-9]/g, '_').slice(0, 18) || 'customer';
+    let hash = 0;
+    for (let i = 0; i < clean.length; i++) {
+      hash = ((hash << 5) - hash + clean.charCodeAt(i)) | 0;
+    }
+    return `ecid_${slug}_${Math.abs(hash).toString(36).slice(0, 5)}`;
+  };
+
   const buildCustomerUrl = (opts: {
     email: string;
     firstName: string;
     lastName: string;
     city?: string;
   }) => {
+    const cleanEmail = opts.email.trim().toLowerCase();
     const fullName = `${opts.firstName} ${opts.lastName}`.trim();
     const qs = new URLSearchParams({
       mode: 'customer',
-      ecid,
-      email: opts.email.trim().toLowerCase(),
+      ecid: getCustomerScopedEcid(cleanEmail),
+      email: cleanEmail,
       name: fullName,
       firstName: opts.firstName,
       lastName: opts.lastName,

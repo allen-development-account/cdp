@@ -19,6 +19,8 @@ import {
 } from '../data/seedData';
 import { diskStorage } from './storage';
 import { databricksService } from './databricksService';
+import { getDeterministicAvatarForPerson } from '../utils/avatarDirectory';
+import { deduplicateProfiles } from '../utils/profileDeduplication';
 
 export interface IngestResponse {
   success: boolean;
@@ -104,7 +106,7 @@ export class RealTimeCDPEngine {
     }>();
 
     if (saved && saved.hasUserActivity) {
-      this.profiles = saved.profiles || [];
+      this.profiles = deduplicateProfiles(saved.profiles || []);
       this.audiences = saved.audiences || [];
       this.destinations = saved.destinations || [];
       this.dlq = saved.dlq || [];
@@ -155,6 +157,27 @@ export class RealTimeCDPEngine {
       streamEvents: [],
       isDemoSeeded: false,
       hasUserActivity: false,
+    });
+  }
+
+  /**
+   * Resets live stream event logs & Lakehouse event stats while preserving configured workspaces/audiences.
+   * Fresh incoming events will immediately repopulate the live feed and stats.
+   */
+  public resetLiveEvents(): void {
+    this.streamEvents = [];
+    this.recentEventIds.clear();
+    databricksService.clearLakehouse();
+    const hasActivity = this.profiles.length > 0 || this.audiences.length > 0 || this.isDemoSeeded;
+    diskStorage.saveImmediate({
+      profiles: this.profiles,
+      audiences: this.audiences,
+      destinations: this.destinations,
+      dlq: this.dlq,
+      syncLogs: this.syncLogs.slice(0, 50),
+      streamEvents: [],
+      isDemoSeeded: this.isDemoSeeded,
+      hasUserActivity: hasActivity,
     });
   }
 
@@ -712,17 +735,52 @@ export class RealTimeCDPEngine {
     if (crmId) matchedIdentifiers.push(`crmId:${crmId}`);
     if (deviceToken) matchedIdentifiers.push(`device:${deviceToken}`);
 
-    // Step 3: Identity Graph Match & Graph Traversal
-    let matchingProfiles = this.profiles.filter(p => {
+    const isAnonEmail = (val?: string) =>
+      !val ||
+      val.toLowerCase().includes('anonymous@') ||
+      val.toLowerCase().includes('@unregistered.guest') ||
+      val.toLowerCase().includes('visitor.stream');
+
+    // Step 3: Identity Graph Match & Graph Traversal (never merge two distinct registered email profiles via a shared browser cookie)
+    const strongMatches = this.profiles.filter(p => {
+      if (email && p.primaryEmail?.toLowerCase() === email) return true;
       return p.identities.some(ident => {
-        if (ident.type === 'email' && email && ident.value.toLowerCase() === email) return true;
-        if (ident.type === 'cookie' && cookieId && ident.value === cookieId) return true;
-        if (ident.type === 'phone' && phone && ident.value === phone) return true;
-        if (ident.type === 'crmId' && crmId && ident.value === crmId) return true;
-        if (ident.type === 'device' && deviceToken && ident.value === deviceToken) return true;
+        if (ident.type === 'email' && email && ident.value.toLowerCase() === email) {
+          return isAnonEmail(p.primaryEmail) || p.primaryEmail.toLowerCase() === email;
+        }
+        if (ident.type === 'crmId' && crmId && ident.value === crmId) {
+          return !email || isAnonEmail(p.primaryEmail) || p.primaryEmail.toLowerCase() === email;
+        }
+        if (ident.type === 'phone' && phone && ident.value === phone) {
+          return !email || isAnonEmail(p.primaryEmail) || p.primaryEmail.toLowerCase() === email;
+        }
         return false;
       });
     });
+
+    const weakMatches = this.profiles.filter(p => {
+      if (strongMatches.some(sm => sm.id === p.id)) return false;
+      const matchesCookieOrDevice = p.identities.some(ident => {
+        if (ident.type === 'cookie' && cookieId && ident.value === cookieId) return true;
+        if (ident.type === 'device' && deviceToken && ident.value === deviceToken) return true;
+        return false;
+      });
+      if (!matchesCookieOrDevice) return false;
+      if (email && !isAnonEmail(p.primaryEmail) && p.primaryEmail.toLowerCase() !== email) {
+        return false;
+      }
+      return true;
+    });
+
+    let matchingProfiles: CustomerProfile[] = [];
+    if (email || crmId || phone) {
+      const anonWeakMatches = weakMatches.filter(p => isAnonEmail(p.primaryEmail));
+      matchingProfiles = [...strongMatches, ...anonWeakMatches];
+    } else {
+      matchingProfiles = weakMatches.length > 1
+        ? [[...weakMatches].sort((a, b) => Date.parse(b.lastActiveAt || b.createdAt) - Date.parse(a.lastActiveAt || a.createdAt))[0]]
+        : weakMatches;
+    }
 
     let targetProfile: CustomerProfile;
     let isNew = false;
@@ -900,11 +958,16 @@ export class RealTimeCDPEngine {
         ? 'VIP'
         : (newSpend >= 1000 ? 'Platinum' : (newSpend >= 500 ? 'Gold' : existing.attributes.customerTier));
 
+      const resolvedExistingName =
+        raw.fullName ||
+        (raw.firstName ? `${raw.firstName} ${raw.lastName || ''}`.trim() : existing.unifiedName);
+
       targetProfile = {
         ...existing,
-        unifiedName: raw.fullName || (raw.firstName ? `${raw.firstName} ${raw.lastName || ''}`.trim() : existing.unifiedName),
-        primaryEmail: existing.primaryEmail.includes('anonymous') && email ? email : existing.primaryEmail,
+        unifiedName: resolvedExistingName,
+        primaryEmail: isAnonEmail(existing.primaryEmail) && email ? email : existing.primaryEmail,
         primaryPhone: existing.primaryPhone || (phone ? phone : undefined),
+        avatarUrl: getDeterministicAvatarForPerson(resolvedExistingName) ?? existing.avatarUrl,
         identities: updatedIdentities,
         lastActiveAt: nowIso,
         consent: (typeof raw.gdpr_consent === 'boolean' || typeof raw.ccpa_opt_out === 'boolean' || typeof raw.marketing_email_consent === 'boolean')
@@ -958,17 +1021,21 @@ export class RealTimeCDPEngine {
       const activeCartValue = eventType === 'Purchase' ? 0 : Number(raw.cart_total ?? raw.cartTotal ?? raw.cart_value ?? (eventType === 'AddToCart' ? (raw.unit_price || raw.price || 0) : 0));
       const cartItemsCount = eventType === 'Purchase' ? 0 : Number(raw.cart_items_count ?? raw.cartItemsCount ?? raw.abandoned_items ?? (eventType === 'AddToCart' ? (raw.quantity || 1) : 0));
 
-      const avatarPaths = [
-        '/src/assets/images/avatar_elena_1795851515709.jpg',
-        '/src/assets/images/avatar_marcus_1795851515411.jpg',
-        '/src/assets/images/avatar_aarav_1795851516160.jpg',
-        '/src/assets/images/avatar_sofia_1795851516706.jpg',
-        '/src/assets/images/avatar_claire_1795851516483.jpg',
-        '/src/assets/images/avatar_kenji_1795851516827.jpg'
-      ];
-      const usedAvatars = new Set(this.profiles.map(p => p.avatarUrl).filter(Boolean));
+      const formattedEmailName = email
+        ? email
+            .split('@')[0]
+            .replace(/[._-]+/g, ' ')
+            .replace(/\d+/g, '')
+            .trim()
+            .replace(/\b\w/g, (ch: string) => ch.toUpperCase())
+        : '';
+
+      const resolvedNewName =
+        raw.fullName ||
+        (raw.firstName ? `${raw.firstName} ${raw.lastName || ''}`.trim() : (formattedEmailName || `Visitor (${cookieId ? cookieId.slice(-4) : 'Web'})`));
+
       const availableAvatar = (email || raw.fullName || raw.firstName)
-        ? avatarPaths.find(path => !usedAvatars.has(path))
+        ? getDeterministicAvatarForPerson(resolvedNewName)
         : undefined;
 
       const explicitNewTier = raw.customer_tier && ['Silver', 'Gold', 'Platinum', 'VIP'].includes(String(raw.customer_tier))
@@ -977,7 +1044,7 @@ export class RealTimeCDPEngine {
 
       targetProfile = {
         id: newId,
-        unifiedName: raw.fullName || (raw.firstName ? `${raw.firstName} ${raw.lastName || ''}`.trim() : (email ? email.split('@')[0] : `Visitor (${cookieId ? cookieId.slice(-4) : 'Web'})`)),
+        unifiedName: resolvedNewName,
         primaryEmail: email || 'anonymous@visitor.stream',
         primaryPhone: phone || undefined,
         avatarUrl: availableAvatar,
@@ -1023,7 +1090,7 @@ export class RealTimeCDPEngine {
         },
         events: [
           {
-            id: 'evt_' + Date.now().toString(36),
+            id: incomingEventId || ('evt_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 5)),
             eventType,
             timestamp: nowIso,
             channel: sourceChannel,

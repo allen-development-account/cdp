@@ -202,7 +202,20 @@ export const StandaloneStorefrontApp: React.FC = () => {
   const initialCity = params.get('city') || 'San Francisco';
   const paramEcid = params.get('ecid');
 
+  const getCustomerScopedEcid = (email: string) => {
+    const clean = email.trim().toLowerCase();
+    const slug = clean.replace(/[^a-z0-9]/g, '_').slice(0, 18) || 'customer';
+    let hash = 0;
+    for (let i = 0; i < clean.length; i++) {
+      hash = ((hash << 5) - hash + clean.charCodeAt(i)) | 0;
+    }
+    return `ecid_${slug}_${Math.abs(hash).toString(36).slice(0, 5)}`;
+  };
+
   const [ecid, setEcid] = useState<string>(() => {
+    if (initialMode === 'customer' && initialEmail) {
+      return paramEcid || getCustomerScopedEcid(initialEmail);
+    }
     if (paramEcid) {
       try {
         localStorage.setItem('xlr8_ecid', paramEcid);
@@ -291,18 +304,20 @@ export const StandaloneStorefrontApp: React.FC = () => {
   const sendCollectEvent = useCallback(async (
     eventType: string,
     extraPayload: Record<string, any> = {},
-    overrideIdentity?: { email?: string; fullName?: string; firstName?: string; lastName?: string; city?: string }
+    overrideIdentity?: { email?: string; fullName?: string; firstName?: string; lastName?: string; city?: string; cookieId?: string }
   ) => {
     const emailToSend = overrideIdentity?.email !== undefined ? overrideIdentity.email : shopperEmail;
+    const cookieToSend = overrideIdentity?.cookieId !== undefined ? overrideIdentity.cookieId : ecid;
+    const fullNameToSend = overrideIdentity?.fullName || (emailToSend && shopperName !== 'Guest Shopper' ? shopperName : '');
     const payload = {
       timestamp: new Date().toISOString(),
       channel: 'Web SDK',
       schemaId: 'xdm_experience_event',
       datastreamId: 'ds_web_prod_01',
       event_name: eventType,
-      anon_cookie_id: ecid,
+      anon_cookie_id: cookieToSend,
       ...(emailToSend ? { customer_email: emailToSend } : {}),
-      ...(overrideIdentity?.fullName ? { fullName: overrideIdentity.fullName } : {}),
+      ...(fullNameToSend ? { fullName: fullNameToSend } : {}),
       ...(overrideIdentity?.firstName ? { firstName: overrideIdentity.firstName } : {}),
       ...(overrideIdentity?.lastName ? { lastName: overrideIdentity.lastName } : {}),
       ...(overrideIdentity?.city ? { city: overrideIdentity.city } : {}),
@@ -320,7 +335,7 @@ export const StandaloneStorefrontApp: React.FC = () => {
     } catch {
       // ignore
     }
-  }, [ecid, shopperEmail]);
+  }, [ecid, shopperEmail, shopperName]);
 
   // Initial PageView or CustomerSignIn on store entry
   const didInitRef = useRef(false);
@@ -756,6 +771,11 @@ export const StandaloneStorefrontApp: React.FC = () => {
   const handleSignInCustomer = (customer: { email: string; firstName: string; lastName: string; city?: string }) => {
     const cleanEmail = customer.email.trim().toLowerCase();
     const fullName = `${customer.firstName} ${customer.lastName || ''}`.trim();
+    const nextEcid = (shopperEmail && shopperEmail.toLowerCase() !== cleanEmail)
+      ? getCustomerScopedEcid(cleanEmail)
+      : (ecid || getCustomerScopedEcid(cleanEmail));
+
+    setEcid(nextEcid);
     setShopperEmail(cleanEmail);
     setShopperName(fullName || cleanEmail.split('@')[0]);
     if (customer.city) setShippingCity(customer.city);
@@ -767,6 +787,7 @@ export const StandaloneStorefrontApp: React.FC = () => {
       { cart_total: cartTotal, cart_items_count: cartItemsCount },
       {
         email: cleanEmail,
+        cookieId: nextEcid,
         fullName,
         firstName: customer.firstName,
         lastName: customer.lastName,

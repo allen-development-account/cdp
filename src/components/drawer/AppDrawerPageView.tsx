@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useCDP } from '../../context/CDPContext';
 import { PageBackButton } from '../common/PageBackButton';
 import { BringInDatasetModal } from '../datasets/BringInDatasetModal';
@@ -85,11 +85,44 @@ export const AppDrawerPageView: React.FC<AppDrawerPageViewProps> = ({ category: 
   const [activeCategory, setActiveCategory] = useState<DrawerCategory>(initialCategory);
   const [searchFilter, setSearchFilter] = useState('');
   const [isCreateDatasetModalOpen, setIsCreateDatasetModalOpen] = useState(false);
+  const [hoveredTooltipId, setHoveredTooltipId] = useState<string | null>(null);
+  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Keep state in sync if parent prop changes
-  React.useEffect(() => {
+  const clearHoverTimer = () => {
+    if (hoverTimerRef.current) {
+      clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+  };
+
+  const handleRowMouseEnter = (itemId: string) => {
+    clearHoverTimer();
+    setHoveredTooltipId(prev => (prev === itemId ? prev : null));
+    hoverTimerRef.current = setTimeout(() => {
+      setHoveredTooltipId(itemId);
+    }, 3000);
+  };
+
+  const handleRowMouseLeave = () => {
+    clearHoverTimer();
+    setHoveredTooltipId(null);
+  };
+
+  // Keep state in sync if parent prop changes and clear pending tooltip timers
+  useEffect(() => {
     setActiveCategory(initialCategory);
+    clearHoverTimer();
+    setHoveredTooltipId(null);
   }, [initialCategory]);
+
+  useEffect(() => {
+    clearHoverTimer();
+    setHoveredTooltipId(null);
+  }, [activeCategory, searchFilter]);
+
+  useEffect(() => {
+    return () => clearHoverTimer();
+  }, []);
 
   const categoryDefinitions: Record<
     DrawerCategory,
@@ -598,17 +631,23 @@ export const AppDrawerPageView: React.FC<AppDrawerPageViewProps> = ({ category: 
 
         {/* Compact Vertical Strips List */}
         <div className="space-y-4">
-          {filteredItems.map((item, idx) => (
+          {filteredItems.map((item, idx) => {
+            const isTooltipVisible = hoveredTooltipId === item.id;
+            return (
             <div
               key={item.id}
+              onMouseEnter={() => handleRowMouseEnter(item.id)}
+              onMouseLeave={handleRowMouseLeave}
               onClick={() => {
+                clearHoverTimer();
+                setHoveredTooltipId(null);
                 if (item.onClick) {
                   item.onClick();
                 } else {
                   setActiveTab(item.tabId as any);
                 }
               }}
-              className="relative hover:z-20 bg-white rounded-xl border border-[#E1E5EA] hover:border-[#1473E6] px-5 py-4 shadow-2xs hover:shadow-sm transition-all cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 group"
+              className={`relative ${isTooltipVisible ? 'z-20' : ''} bg-white rounded-xl border border-[#E1E5EA] hover:border-[#1473E6] px-5 py-4 shadow-2xs hover:shadow-sm transition-all cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 group`}
             >
               <div className="flex items-center gap-4 min-w-0 flex-1">
                 <span className="text-xs font-mono font-bold text-[#64748B] w-6 text-center shrink-0 tabular-nums">
@@ -627,10 +666,13 @@ export const AppDrawerPageView: React.FC<AppDrawerPageViewProps> = ({ category: 
                 </div>
               </div>
 
-              {/* Hover Tooltip showing stats & description */}
+              {/* Hover Tooltip showing stats & description after 3 seconds of hovering */}
               <div
                 role="tooltip"
-                className={`pointer-events-none invisible opacity-0 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100 transition-opacity duration-150 absolute left-5 sm:left-16 z-30 w-[calc(100%-2.5rem)] max-w-lg rounded-xl bg-[#0F172A] text-white p-3.5 shadow-xl border border-slate-700 ${
+                aria-hidden={!isTooltipVisible}
+                className={`pointer-events-none ${
+                  isTooltipVisible ? 'visible opacity-100' : 'invisible opacity-0'
+                } transition-opacity duration-150 absolute left-5 sm:left-16 z-30 w-[calc(100%-2.5rem)] max-w-lg rounded-xl bg-[#0F172A] text-white p-3.5 shadow-xl border border-slate-700 ${
                   idx === 0 ? 'top-full mt-2' : 'bottom-full mb-2'
                 }`}
               >
@@ -662,7 +704,8 @@ export const AppDrawerPageView: React.FC<AppDrawerPageViewProps> = ({ category: 
                 </button>
               </div>
             </div>
-          ))}
+            );
+          })}
 
           {filteredItems.length === 0 && (
             <div className="text-center py-16 bg-white rounded-2xl border border-dashed border-[#E1E5EA]">

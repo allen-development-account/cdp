@@ -1537,6 +1537,18 @@ app.post("/api/v1/clear", (req, res) => {
   res.json({ success: true, message: "Platform state cleared to fresh empty Day-0 workspace." });
 });
 
+// Reset live events log & Lakehouse event stats while keeping platform intact for fresh events
+app.post("/api/v1/live-events/reset", (req, res) => {
+  cdpEngine.resetLiveEvents();
+  const databricks = databricksService.getStatus();
+  cdpEngine.broadcast({ type: "live_events:reset", databricks });
+  res.json({
+    success: true,
+    databricks,
+    message: "Live events log and Lakehouse stats reset."
+  });
+});
+
 // -------------------------------------------------------------
 // Databricks Unity Catalog & SQL Warehouse Lakehouse API
 // -------------------------------------------------------------

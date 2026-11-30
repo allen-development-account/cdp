@@ -64,7 +64,7 @@ export const ProfileDetailModal: React.FC<ProfileDetailModalProps> = ({ profile,
           <div className="flex items-center space-x-3.5">
             {profile.avatarUrl ? (
               <img
-                src={resolveAvatarUrl(profile.avatarUrl, profile.id)}
+                src={resolveAvatarUrl(profile.avatarUrl, profile.id, profile.unifiedName)}
                 alt={profile.unifiedName}
                 referrerPolicy="no-referrer"
                 className="w-12 h-12 rounded object-cover border border-[#4B4B4B]"

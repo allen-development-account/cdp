@@ -7,7 +7,8 @@ import {
   Radio,
   FileText,
   Zap,
-  RefreshCw
+  RefreshCw,
+  RotateCcw
 } from 'lucide-react';
 
 interface LiveEventsFeedCardProps {
@@ -19,12 +20,14 @@ export const LiveEventsFeedCard: React.FC<LiveEventsFeedCardProps> = ({ emptyHin
     streamEvents,
     databricksStatus,
     refreshDatabricksStatus,
+    resetLiveEventsStats,
     setActiveTab,
     setSelectedProfileId
   } = useCDP();
 
   const [polledEvents, setPolledEvents] = useState<typeof streamEvents>([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
 
   const syncFromServer = useCallback(async () => {
     setIsRefreshing(true);
@@ -45,6 +48,23 @@ export const LiveEventsFeedCard: React.FC<LiveEventsFeedCardProps> = ({ emptyHin
       setIsRefreshing(false);
     }
   }, [refreshDatabricksStatus]);
+
+  // Clear stale polled events if remote reset cleared streamEvents & Bronze count
+  useEffect(() => {
+    if (streamEvents.length === 0 && (databricksStatus?.totalEventsStreamed ?? 0) === 0) {
+      setPolledEvents([]);
+    }
+  }, [streamEvents.length, databricksStatus?.totalEventsStreamed]);
+
+  const handleReset = async () => {
+    setIsResetting(true);
+    try {
+      await resetLiveEventsStats();
+      setPolledEvents([]);
+    } finally {
+      setIsResetting(false);
+    }
+  };
 
   // Automatically sync latest events on mount and when returning from the storefront tab
   useEffect(() => {
@@ -112,14 +132,27 @@ export const LiveEventsFeedCard: React.FC<LiveEventsFeedCardProps> = ({ emptyHin
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={syncFromServer}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/25 bg-white/15 hover:bg-white/25 text-xs font-semibold text-white cursor-pointer transition-colors"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-          <span>Refresh</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleReset}
+            disabled={isResetting}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/25 bg-white/15 hover:bg-white/25 text-xs font-semibold text-white cursor-pointer transition-colors disabled:opacity-60"
+          >
+            <RotateCcw className={`w-3.5 h-3.5 ${isResetting ? 'animate-spin' : ''}`} />
+            <span>Reset</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={syncFromServer}
+            disabled={isRefreshing}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/25 bg-white/15 hover:bg-white/25 text-xs font-semibold text-white cursor-pointer transition-colors disabled:opacity-60"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>Sync</span>
+          </button>
+        </div>
       </div>
 
       {/* Live Summary Strip */}
