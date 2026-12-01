@@ -95,75 +95,230 @@ export const Sidebar: React.FC = () => {
     activeTab === 'agentic_studio' ||
     activeTab === 'journeys';
 
-  const mainHeadingItems = [
+  interface SidebarItem {
+    id: string;
+    domId?: string;
+    label: string;
+    title: string;
+    icon: React.ReactNode;
+    isActive: boolean;
+    onClick: () => void;
+    count?: number;
+    badge?: string;
+    badgeTone?: 'blue' | 'emerald' | 'slate';
+    showChevron?: boolean;
+    dotWhenCollapsed?: boolean;
+  }
+
+  interface SidebarGroup {
+    id: string;
+    label: string;
+    items: SidebarItem[];
+  }
+
+  const alertCount = anomalies ? anomalies.filter(a => a.status === 'Active').length : 0;
+
+  const sidebarGroups: SidebarGroup[] = [
     {
-      id: 'schemas',
-      label: 'Schemas (XDM)',
-      icon: <Layers className="w-4 h-4" />,
-      isActive: isSchemasActive,
-      count: schemas?.length || 0,
-      badge: undefined
+      id: 'overview',
+      label: 'OVERVIEW',
+      items: [
+        {
+          id: 'home',
+          label: 'Home',
+          title: 'Home',
+          icon: <Home className="w-4 h-4" />,
+          isActive: activeTab === 'home',
+          onClick: () => navigateFromSidebar('home'),
+          showChevron: true
+        },
+        {
+          id: 'dashboard',
+          domId: 'sidebar-nav-overview-metrics',
+          label: 'Metrics',
+          title: 'Metrics (Live Telemetry)',
+          icon: <LayoutDashboard className="w-4 h-4" />,
+          isActive: activeTab === 'dashboard',
+          onClick: () => navigateFromSidebar('dashboard')
+        }
+      ]
     },
     {
-      id: 'identities',
-      label: 'Identity Graph',
-      icon: <GitMerge className="w-4 h-4" />,
-      isActive: activeTab === 'identities',
-      badge: 'Graph'
+      id: 'build',
+      label: 'BUILD',
+      items: [
+        {
+          id: 'hub_data_management',
+          label: 'Data Management',
+          title: `Data Management [${datasets?.length || 0}]`,
+          icon: <Database className="w-4 h-4" />,
+          isActive: isDataManagementActive,
+          onClick: () => navigateFromSidebar('hub_data_management'),
+          showChevron: true,
+          dotWhenCollapsed: (datasets?.length || 0) > 0
+        },
+        {
+          id: 'schemas',
+          label: 'Create Schemas',
+          title: `Create Schemas [${schemas?.length || 0}]`,
+          icon: <Layers className="w-4 h-4" />,
+          isActive: isSchemasActive,
+          onClick: () => navigateFromSidebar('schemas'),
+          showChevron: true,
+          dotWhenCollapsed: (schemas?.length || 0) > 0
+        },
+        {
+          id: 'hub_connections',
+          label: 'Connections',
+          title: `Connections [${(ingestionSources?.length || 0) + (destinations?.length || 0)}]`,
+          icon: <Plug className="w-4 h-4" />,
+          isActive: isConnectionsActive,
+          onClick: () => navigateFromSidebar('hub_connections'),
+          showChevron: true,
+          dotWhenCollapsed: (ingestionSources?.length || 0) + (destinations?.length || 0) > 0
+        },
+        {
+          id: 'databricks_warehouse',
+          domId: 'sidebar-nav-databricks',
+          label: 'Databricks Delta',
+          title: 'Databricks Unity Catalog & Delta Lakehouse',
+          icon: <Database className="w-4 h-4" />,
+          isActive: activeTab === 'databricks_warehouse',
+          onClick: () => navigateFromSidebar('databricks_warehouse')
+        },
+        {
+          id: 'identities',
+          label: 'Identity Graph',
+          title: 'Identity Graph',
+          icon: <GitMerge className="w-4 h-4" />,
+          isActive: activeTab === 'identities',
+          onClick: () => navigateFromSidebar('identities'),
+          showChevron: true,
+          dotWhenCollapsed: true
+        }
+      ]
     },
     {
-      id: 'hub_data_management',
-      label: 'Data Management',
-      icon: <Database className="w-4 h-4" />,
-      isActive: isDataManagementActive,
-      count: datasets?.length || 0,
-      badge: undefined
+      id: 'govern',
+      label: 'GOVERN',
+      items: [
+        {
+          id: 'hub_governance',
+          label: 'Privacy & Governance',
+          title: 'Privacy & Governance (DULE)',
+          icon: <ShieldCheck className="w-4 h-4" />,
+          isActive: isGovernanceActive,
+          onClick: () => navigateFromSidebar('hub_governance'),
+          showChevron: true,
+          dotWhenCollapsed: true
+        }
+      ]
     },
     {
-      id: 'hub_customers',
-      label: 'Customers',
-      icon: <Users className="w-4 h-4" />,
-      isActive: isCustomersActive,
-      count: audiences.length,
-      badge: undefined
+      id: 'analyze',
+      label: 'ANALYZE',
+      items: [
+        {
+          id: 'hub_data_science',
+          label: 'Data Science & Query',
+          title: 'Data Science & Query (SQL & ML)',
+          icon: <Cpu className="w-4 h-4" />,
+          isActive: isDataScienceActive,
+          onClick: () => navigateFromSidebar('hub_data_science'),
+          showChevron: true,
+          dotWhenCollapsed: true
+        },
+        {
+          id: 'hub_intelligence',
+          label: 'Intelligence Services',
+          title: `Intelligence Services (${alertCount > 0 ? `${alertCount} Alert` : 'GenAI'})`,
+          icon: <Sparkles className="w-4 h-4" />,
+          isActive: isIntelligenceActive,
+          onClick: () => navigateFromSidebar('hub_intelligence'),
+          showChevron: true,
+          dotWhenCollapsed: true
+        }
+      ]
     },
     {
-      id: 'hub_connections',
-      label: 'Connections',
-      icon: <Plug className="w-4 h-4" />,
-      isActive: isConnectionsActive,
-      count: (ingestionSources?.length || 0) + (destinations?.length || 0),
-      badge: undefined
+      id: 'transact',
+      label: 'TRANSACT',
+      items: [
+        {
+          id: 'hub_customers',
+          label: 'Customers',
+          title: `Customers [${audiences.length}]`,
+          icon: <Users className="w-4 h-4" />,
+          isActive: isCustomersActive,
+          onClick: () => navigateFromSidebar('hub_customers'),
+          showChevron: true,
+          dotWhenCollapsed: audiences.length > 0
+        },
+        {
+          id: 'ecommerce_store',
+          domId: 'sidebar-nav-ecommerce-store',
+          label: 'Live Storefront',
+          title: 'Live E-Commerce Storefront (Real-Time Web SDK Stream)',
+          icon: <ShoppingBag className="w-4 h-4" />,
+          isActive: activeTab === 'ecommerce_store',
+          onClick: () => navigateFromSidebar('ecommerce_store')
+        },
+        {
+          id: 'pact',
+          domId: 'sidebar-nav-pact',
+          label: 'PACT',
+          title: 'PACT — Programmatic Advertising Cost Transparency',
+          icon: <Receipt className="w-4 h-4" />,
+          isActive: activeTab === 'pact',
+          onClick: () => navigateFromSidebar('pact'),
+          showChevron: true
+        }
+      ]
     },
     {
-      id: 'hub_data_science',
-      label: 'Data Science & Query',
-      icon: <Cpu className="w-4 h-4" />,
-      isActive: isDataScienceActive,
-      badge: 'SQL & ML'
-    },
-    {
-      id: 'hub_governance',
-      label: 'Privacy & Governance',
-      icon: <ShieldCheck className="w-4 h-4" />,
-      isActive: isGovernanceActive,
-      badge: 'DULE'
-    },
-    {
-      id: 'hub_intelligence',
-      label: 'Intelligence Services',
-      icon: <Sparkles className="w-4 h-4" />,
-      isActive: isIntelligenceActive,
-      badge: anomalies && anomalies.filter(a => a.status === 'Active').length > 0
-        ? `${anomalies.filter(a => a.status === 'Active').length} Alert`
-        : 'GenAI'
+      id: 'support',
+      label: 'SUPPORT',
+      items: [
+        {
+          id: 'get_started',
+          domId: 'sidebar-nav-get-started',
+          label: 'Get Started (Guided Steps)',
+          title: 'Get Started (Guided Steps)',
+          icon: <Compass className="w-4 h-4" />,
+          isActive: activeTab === 'get_started',
+          onClick: openGuidedOverview,
+          showChevron: true
+        },
+        {
+          id: 'ai_support',
+          domId: 'sidebar-nav-ai-support',
+          label: 'Realtime CDP AI Support',
+          title: 'Realtime CDP AI Support (Screenshot & Query Troubleshooting)',
+          icon: <Bot className="w-4 h-4" />,
+          isActive: activeTab === 'ai_support',
+          onClick: () => navigateFromSidebar('ai_support'),
+          showChevron: true,
+          dotWhenCollapsed: true
+        },
+        {
+          id: 'why_excelr8',
+          domId: 'sidebar-nav-why-xlr8',
+          label: 'Why Choose Realtime CDP?',
+          title: 'Why Choose Realtime CDP? (vs Adobe RT-CDP)',
+          icon: <Award className="w-4 h-4" />,
+          isActive: activeTab === 'why_excelr8',
+          onClick: () => navigateFromSidebar('why_excelr8'),
+          showChevron: true,
+          dotWhenCollapsed: true
+        }
+      ]
     }
   ];
 
   return (
     <aside
       className={`${
-        isSidebarCollapsed ? 'w-16' : 'w-60'
+        isSidebarCollapsed ? 'w-16' : 'w-[264px]'
       } bg-gradient-to-b from-[#0F172A] via-[#131F35] to-[#0A1120] flex flex-col h-full border-r border-slate-800/90 shrink-0 select-none text-slate-200 transition-all duration-200 ease-in-out shadow-xl`}
       id="platform-sidebar-root"
     >
@@ -199,361 +354,102 @@ export const Sidebar: React.FC = () => {
         </div>
       )}
 
-      {/* Main Navigation List */}
-      <nav className={`flex-1 ${isSidebarCollapsed ? 'px-1.5' : 'px-2.5'} py-3 space-y-4 overflow-y-auto overflow-x-hidden`}>
-        {/* Core Navigation: HOME above OVERVIEW */}
-        <div className="space-y-1">
-          {/* 1. HOME */}
-          <button
-            onClick={() => navigateFromSidebar('home')}
-            className={`w-full flex items-center ${
-              isSidebarCollapsed ? 'justify-center p-2' : 'justify-between px-3 py-2'
-            } rounded-lg transition-all text-left relative group cursor-pointer ${
-              activeTab === 'home'
-                ? 'bg-gradient-to-r from-[#1473E6]/30 to-[#0D66D0]/15 text-white font-semibold border border-[#38BDF8]/30 shadow-xs'
-                : 'text-slate-300 hover:bg-white/[0.07] hover:text-white font-normal border border-transparent'
-            }`}
-            title="Home"
+      {/* Main Grouped Navigation List */}
+      <nav className={`flex-1 ${isSidebarCollapsed ? 'px-1.5' : 'px-2.5'} py-3 space-y-3.5 overflow-y-auto overflow-x-hidden`}>
+        {sidebarGroups.map((group, groupIdx) => (
+          <div
+            key={group.id}
+            className={groupIdx > 0 ? 'pt-2.5 border-t border-slate-800/75' : ''}
           >
-            {activeTab === 'home' && (
-              <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-gradient-to-b from-[#38BDF8] to-[#1473E6] rounded-r" />
-            )}
-            <div className={`flex items-center ${isSidebarCollapsed ? '' : 'space-x-2.5'}`}>
-              <div className={activeTab === 'home' ? 'text-[#38BDF8]' : 'text-[#60A5FA]/80 group-hover:text-[#38BDF8]'}>
-                <Home className="w-4 h-4" />
-              </div>
-              {!isSidebarCollapsed && <span className="text-xs tracking-tight">Home</span>}
-            </div>
-            {!isSidebarCollapsed && (
-              <ChevronRight
-                className={`w-3.5 h-3.5 ${
-                  activeTab === 'home' ? 'text-[#38BDF8]' : 'text-slate-400 opacity-0 group-hover:opacity-100 transition-opacity'
-                }`}
-              />
-            )}
-          </button>
-
-          {/* 1B. GET STARTED (GUIDED STEPS) above OVERVIEW */}
-          <button
-            id="sidebar-nav-get-started"
-            onClick={openGuidedOverview}
-            className={`w-full flex items-center ${
-              isSidebarCollapsed ? 'justify-center p-2' : 'justify-between px-3 py-2'
-            } rounded-lg transition-all text-left relative group cursor-pointer ${
-              activeTab === 'get_started'
-                ? 'bg-gradient-to-r from-[#1473E6]/30 to-[#0D66D0]/15 text-white font-semibold border border-[#38BDF8]/30 shadow-xs'
-                : 'text-slate-300 hover:bg-white/[0.07] hover:text-white font-normal border border-transparent'
-            }`}
-            title="Get Started (Guided Steps)"
-          >
-            {activeTab === 'get_started' && (
-              <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-gradient-to-b from-[#38BDF8] to-[#1473E6] rounded-r" />
-            )}
-            <div className={`flex items-center min-w-0 ${isSidebarCollapsed ? '' : 'space-x-2.5'}`}>
-              <div className={`shrink-0 ${activeTab === 'get_started' ? 'text-[#38BDF8]' : 'text-[#60A5FA]/80 group-hover:text-[#38BDF8]'}`}>
-                <Compass className="w-4 h-4" />
-              </div>
-              {!isSidebarCollapsed && (
-                <span className="text-xs tracking-tight truncate">Get Started (Guided Steps)</span>
-              )}
-            </div>
-            {!isSidebarCollapsed && activeTab === 'get_started' && (
-              <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#38BDF8]" />
-            )}
-          </button>
-
-          {/* 3. XLR8 AI SUPPORT (Dedicated Troubleshooting & Guidance Agent) */}
-          <button
-            id="sidebar-nav-ai-support"
-            onClick={() => navigateFromSidebar('ai_support')}
-            className={`w-full flex items-center ${
-              isSidebarCollapsed ? 'justify-center p-2' : 'justify-between px-3 py-2'
-            } rounded-lg transition-all text-left relative group cursor-pointer ${
-              activeTab === 'ai_support'
-                ? 'bg-gradient-to-r from-[#1473E6]/30 to-[#0D66D0]/15 text-white font-semibold border border-[#38BDF8]/30 shadow-xs'
-                : 'text-slate-300 hover:bg-white/[0.07] hover:text-white font-normal border border-transparent'
-            }`}
-            title="Realtime CDP AI Support (Screenshot & Query Troubleshooting)"
-          >
-            {activeTab === 'ai_support' && (
-              <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-gradient-to-b from-[#38BDF8] to-[#1473E6] rounded-r" />
-            )}
-            <div className={`flex items-center ${isSidebarCollapsed ? '' : 'space-x-2.5'}`}>
-              <div className={activeTab === 'ai_support' ? 'text-[#38BDF8]' : 'text-[#60A5FA]/80 group-hover:text-[#38BDF8]'}>
-                <Bot className="w-4 h-4" />
-              </div>
-              {!isSidebarCollapsed && <span className="text-xs tracking-tight font-medium">Realtime CDP AI Support</span>}
-            </div>
-            {!isSidebarCollapsed && (
-              <ChevronRight
-                className={`w-3.5 h-3.5 ${
-                  activeTab === 'ai_support' ? 'text-[#38BDF8]' : 'text-slate-400 opacity-0 group-hover:opacity-100 transition-opacity'
-                }`}
-              />
-            )}
-            {isSidebarCollapsed && (
-              <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#38BDF8]" />
-            )}
-          </button>
-
-          {/* 4. LIVE E-COMMERCE STOREFRONT */}
-          <button
-            id="sidebar-nav-ecommerce-store"
-            onClick={() => navigateFromSidebar('ecommerce_store')}
-            className={`w-full flex items-center ${
-              isSidebarCollapsed ? 'justify-center p-2' : 'justify-between px-3 py-2'
-            } rounded-lg transition-all text-left relative group cursor-pointer ${
-              activeTab === 'ecommerce_store'
-                ? 'bg-gradient-to-r from-[#1473E6]/30 to-[#0D66D0]/15 text-white font-semibold border border-[#38BDF8]/30 shadow-xs'
-                : 'text-slate-300 hover:bg-white/[0.07] hover:text-white font-normal border border-transparent'
-            }`}
-            title="Live E-Commerce Storefront (Real-Time Web SDK Stream)"
-          >
-            {activeTab === 'ecommerce_store' && (
-              <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-gradient-to-b from-[#38BDF8] to-[#1473E6] rounded-r" />
-            )}
-            <div className={`flex items-center min-w-0 ${isSidebarCollapsed ? '' : 'space-x-2.5'}`}>
-              <div className={`shrink-0 ${activeTab === 'ecommerce_store' ? 'text-[#38BDF8]' : 'text-[#60A5FA]/80 group-hover:text-[#38BDF8]'}`}>
-                <ShoppingBag className="w-4 h-4" />
-              </div>
-              {!isSidebarCollapsed && <span className="text-xs tracking-tight truncate font-medium">Live Storefront</span>}
-            </div>
-            {!isSidebarCollapsed && (
-              <span className="text-[9px] font-bold bg-[#1473E6]/25 text-sky-200 px-1.5 py-0.2 rounded border border-sky-400/30 shrink-0">
-                Live
-              </span>
-            )}
-          </button>
-
-          {/* 5. DATABRICKS LAKEHOUSE */}
-          <button
-            id="sidebar-nav-databricks"
-            onClick={() => navigateFromSidebar('databricks_warehouse')}
-            className={`w-full flex items-center ${
-              isSidebarCollapsed ? 'justify-center p-2' : 'justify-between px-3 py-2'
-            } rounded-lg transition-all text-left relative group cursor-pointer ${
-              activeTab === 'databricks_warehouse'
-                ? 'bg-gradient-to-r from-[#1473E6]/30 to-[#0D66D0]/15 text-white font-semibold border border-[#38BDF8]/30 shadow-xs'
-                : 'text-slate-300 hover:bg-white/[0.07] hover:text-white font-normal border border-transparent'
-            }`}
-            title="Databricks Unity Catalog & Delta Lakehouse"
-          >
-            {activeTab === 'databricks_warehouse' && (
-              <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-gradient-to-b from-[#38BDF8] to-[#1473E6] rounded-r" />
-            )}
-            <div className={`flex items-center min-w-0 ${isSidebarCollapsed ? '' : 'space-x-2.5'}`}>
-              <div className={`shrink-0 ${activeTab === 'databricks_warehouse' ? 'text-[#38BDF8]' : 'text-[#60A5FA]/80 group-hover:text-[#38BDF8]'}`}>
-                <Database className="w-4 h-4" />
-              </div>
-              {!isSidebarCollapsed && <span className="text-xs tracking-tight truncate font-medium">Databricks Delta</span>}
-            </div>
-            {!isSidebarCollapsed && (
-              <span className="text-[9px] font-bold bg-[#1473E6]/25 text-sky-200 px-1.5 py-0.2 rounded border border-sky-400/30 shrink-0">
-                DW
-              </span>
-            )}
-          </button>
-
-          {/* 6. PACT — PROGRAMMATIC ADVERTISING COST TRANSPARENCY */}
-          <button
-            id="sidebar-nav-pact"
-            onClick={() => navigateFromSidebar('pact')}
-            className={`w-full flex items-center ${
-              isSidebarCollapsed ? 'justify-center p-2' : 'justify-between px-3 py-2'
-            } rounded-lg transition-all text-left relative group cursor-pointer ${
-              activeTab === 'pact'
-                ? 'bg-gradient-to-r from-[#1473E6]/30 to-[#0D66D0]/15 text-white font-semibold border border-[#38BDF8]/30 shadow-xs'
-                : 'text-slate-300 hover:bg-white/[0.07] hover:text-white font-normal border border-transparent'
-            }`}
-            title="PACT — Programmatic Advertising Cost Transparency"
-          >
-            {activeTab === 'pact' && (
-              <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-gradient-to-b from-[#38BDF8] to-[#1473E6] rounded-r" />
-            )}
-            <div className={`flex items-center min-w-0 ${isSidebarCollapsed ? '' : 'space-x-2.5'}`}>
-              <div className={`shrink-0 ${activeTab === 'pact' ? 'text-[#38BDF8]' : 'text-[#60A5FA]/80 group-hover:text-[#38BDF8]'}`}>
-                <Receipt className="w-4 h-4" />
-              </div>
-              {!isSidebarCollapsed && <span className="text-xs tracking-tight truncate font-medium">PACT</span>}
-            </div>
-            {!isSidebarCollapsed && (
-              <div className="flex items-center space-x-1 shrink-0">
-                <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded border ${
-                  activeTab === 'pact'
-                    ? 'bg-[#1473E6]/35 text-sky-200 border-sky-400/35'
-                    : 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30'
-                }`}>
-                  Cost
+            {!isSidebarCollapsed ? (
+              <div className="px-2.5 mb-1.5 flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-[0.1em] text-[#7DD3FC]">
+                  {group.label}
                 </span>
-                <ChevronRight
-                  className={`w-3.5 h-3.5 ${
-                    activeTab === 'pact' ? 'text-[#38BDF8]' : 'text-slate-400 opacity-0 group-hover:opacity-100 transition-opacity'
-                  }`}
-                />
               </div>
+            ) : (
+              groupIdx === 0 && (
+                <div className="mb-1.5 mx-auto w-6 h-0.5 rounded-full bg-slate-700/80" title={group.label} />
+              )
             )}
-          </button>
-        </div>
 
-        {/* SECTION DIVIDER & HEADING */}
-        <div className="pt-2 border-t border-slate-800/80">
-          {!isSidebarCollapsed ? (
-            <div className="mb-2 px-2.5 py-1.5 rounded-md bg-gradient-to-r from-[#1473E6] via-[#105EBF] to-[#0D4488] text-white flex items-center justify-between shadow-sm border border-sky-400/25">
-              <span className="text-[10px] font-extrabold uppercase tracking-wider text-white">
-                Platform Modules
-              </span>
-              <span className="text-[9px] font-semibold text-blue-100 bg-white/15 px-1.5 py-0.5 rounded border border-white/20">
-                App Drawers
-              </span>
-            </div>
-          ) : (
-            <div className="my-2 mx-auto w-8 h-1 rounded-full bg-gradient-to-r from-[#38BDF8] to-[#1473E6]" title="Platform Modules" />
-          )}
+            <div className="space-y-0.5">
+              {group.items.map((item) => {
+                const badgeClass = item.isActive
+                  ? 'bg-[#1473E6]/35 text-sky-200 border-sky-400/35'
+                  : item.badgeTone === 'emerald'
+                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30'
+                  : item.badgeTone === 'blue'
+                  ? 'bg-[#1473E6]/25 text-sky-200 border-sky-400/30'
+                  : 'bg-slate-800/90 text-slate-300 border-slate-700/70';
 
-          {/* ONLY MAIN HEADINGS */}
-          <div className="space-y-1">
-            {mainHeadingItems.map(item => {
-              const isActive = item.isActive;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => navigateFromSidebar(item.id)}
-                  className={`w-full flex items-center ${
-                    isSidebarCollapsed ? 'justify-center p-2' : 'justify-between px-3 py-2'
-                  } rounded-lg transition-all text-left relative group cursor-pointer ${
-                    isActive
-                      ? 'bg-gradient-to-r from-[#1473E6]/30 to-[#0D66D0]/15 text-white font-semibold border border-[#38BDF8]/30 shadow-xs'
-                      : 'text-slate-300 hover:bg-white/[0.07] hover:text-white font-normal border border-transparent'
-                  }`}
-                  title={`${item.label}${item.badge ? ` (${item.badge})` : ''}${item.count !== undefined ? ` [${item.count}]` : ''}`}
-                >
-                  {/* Left Active Indicator */}
-                  {isActive && (
-                    <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-gradient-to-b from-[#38BDF8] to-[#1473E6] rounded-r" />
-                  )}
-
-                  <div className={`flex items-center ${isSidebarCollapsed ? '' : 'space-x-2.5'} truncate`}>
-                    <div className={isActive ? 'text-[#38BDF8]' : 'text-[#60A5FA]/80 group-hover:text-[#38BDF8]'}>
-                      {item.icon}
-                    </div>
-                    {!isSidebarCollapsed && (
-                      <span className="text-xs truncate tracking-tight">{item.label}</span>
-                    )}
-                  </div>
-
-                  {/* Badges and Chevron when expanded */}
-                  {!isSidebarCollapsed && (
-                    <div className="flex items-center space-x-1 shrink-0 ml-1">
-                      {item.badge && (
-                        <span className={`text-[9px] font-semibold px-1.5 py-0.2 rounded border ${
-                          isActive
-                            ? 'bg-[#1473E6]/35 text-sky-200 border-sky-400/35'
-                            : 'bg-slate-800/90 text-slate-300 border-slate-700/70'
-                        }`}>
-                          {item.badge}
-                        </span>
-                      )}
-                      {item.count !== undefined && (
-                        <span className={`text-[10px] font-mono font-medium px-1.5 py-0.2 rounded border ${
-                          isActive
-                            ? 'bg-[#1473E6]/35 text-sky-200 border-sky-400/35'
-                            : 'bg-slate-800/90 text-slate-300 border-slate-700/70'
-                        }`}>
-                          {item.count}
-                        </span>
-                      )}
-                      <ChevronRight className={`w-3.5 h-3.5 ${isActive ? 'text-[#38BDF8]' : 'text-slate-400 opacity-0 group-hover:opacity-100 transition-opacity'}`} />
-                    </div>
-                  )}
-
-                  {/* Dot indicator when collapsed if alert/badge exists */}
-                  {isSidebarCollapsed && (item.badge || (item.count !== undefined && item.count > 0)) && (
-                    <span
-                      className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
-                        item.id === 'hub_intelligence' && anomalies && anomalies.filter(a => a.status === 'Active').length > 0
-                          ? 'bg-[#38BDF8]'
-                          : isActive
-                          ? 'bg-[#38BDF8]'
-                          : 'bg-[#60A5FA]/70'
-                      }`}
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* BOTTOM MENU ITEMS: Why Choose XLR8? + Overview & Metrics */}
-          <div className="pt-2 mt-2 border-t border-slate-800/80 space-y-1">
-            <button
-              id="sidebar-nav-why-xlr8"
-              onClick={() => navigateFromSidebar('why_excelr8')}
-              className={`w-full flex items-center ${
-                isSidebarCollapsed ? 'justify-center p-2' : 'justify-between px-3 py-2'
-              } rounded-lg transition-all text-left relative group cursor-pointer ${
-                activeTab === 'why_excelr8'
-                  ? 'bg-gradient-to-r from-[#1473E6]/30 to-[#0D66D0]/15 text-white font-semibold border border-[#38BDF8]/30 shadow-xs'
-                  : 'text-slate-300 hover:bg-white/[0.07] hover:text-white font-normal border border-transparent'
-              }`}
-              title="Why Choose Realtime CDP? (vs Adobe RT-CDP)"
-            >
-              {activeTab === 'why_excelr8' && (
-                <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-gradient-to-b from-[#38BDF8] to-[#1473E6] rounded-r" />
-              )}
-              <div className={`flex items-center ${isSidebarCollapsed ? '' : 'space-x-2.5'}`}>
-                <div className={activeTab === 'why_excelr8' ? 'text-[#38BDF8]' : 'text-[#60A5FA]/80 group-hover:text-[#38BDF8]'}>
-                  <Award className="w-4 h-4" />
-                </div>
-                {!isSidebarCollapsed && <span className="text-xs tracking-tight font-medium">Why Choose Realtime CDP?</span>}
-              </div>
-              {!isSidebarCollapsed && (
-                <div className="flex items-center space-x-1 shrink-0">
-                  <span className="text-[9px] font-bold bg-[#1473E6]/25 text-sky-200 px-1.5 py-0.2 rounded border border-sky-400/30">
-                    vs Adobe
-                  </span>
-                  <ChevronRight
-                    className={`w-3.5 h-3.5 ${
-                      activeTab === 'why_excelr8' ? 'text-[#38BDF8]' : 'text-slate-400 opacity-0 group-hover:opacity-100 transition-opacity'
+                return (
+                  <button
+                    key={item.id}
+                    id={item.domId}
+                    type="button"
+                    onClick={item.onClick}
+                    title={item.title}
+                    className={`w-full flex items-center ${
+                      isSidebarCollapsed ? 'justify-center p-2' : 'justify-between px-2.5 py-1.5'
+                    } rounded-lg transition-all text-left relative group cursor-pointer ${
+                      item.isActive
+                        ? 'bg-gradient-to-r from-[#1473E6]/30 to-[#0D66D0]/15 text-white font-semibold border border-[#38BDF8]/30 shadow-xs'
+                        : 'text-slate-300 hover:bg-white/[0.07] hover:text-white font-normal border border-transparent'
                     }`}
-                  />
-                </div>
-              )}
-              {isSidebarCollapsed && (
-                <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#38BDF8]" />
-              )}
-            </button>
+                  >
+                    {item.isActive && (
+                      <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-gradient-to-b from-[#38BDF8] to-[#1473E6] rounded-r" />
+                    )}
 
-            {/* VERY LAST MENU ITEM: Overview & Metrics */}
-            <button
-              id="sidebar-nav-overview-metrics"
-              type="button"
-              onClick={() => navigateFromSidebar('dashboard')}
-              className={`w-full flex items-center ${
-                isSidebarCollapsed ? 'justify-center p-2' : 'justify-between px-3 py-2'
-              } rounded-lg transition-all text-left relative group cursor-pointer ${
-                activeTab === 'dashboard'
-                  ? 'bg-gradient-to-r from-[#1473E6]/30 to-[#0D66D0]/15 text-white font-semibold shadow-xs border border-[#38BDF8]/35'
-                  : 'bg-white/[0.04] text-slate-200 hover:bg-white/[0.09] hover:text-white border border-slate-700/70 font-medium'
-              }`}
-              title="Overview & Metrics (Live Telemetry)"
-            >
-              {activeTab === 'dashboard' && (
-                <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-gradient-to-b from-[#38BDF8] to-[#1473E6] rounded-r" />
-              )}
-              <div className={`flex items-center min-w-0 ${isSidebarCollapsed ? '' : 'space-x-2.5'}`}>
-                <div className={`shrink-0 ${activeTab === 'dashboard' ? 'text-[#38BDF8]' : 'text-[#60A5FA]/80 group-hover:text-[#38BDF8]'}`}>
-                  <LayoutDashboard className="w-4 h-4" />
-                </div>
-                {!isSidebarCollapsed && <span className="text-xs tracking-tight truncate">Overview &amp; Metrics</span>}
-              </div>
-              {!isSidebarCollapsed && (
-                <span className="text-[9px] font-semibold bg-sky-500/20 text-sky-300 px-1.5 py-0.2 rounded border border-sky-400/30 shrink-0">
-                  Live
-                </span>
-              )}
-            </button>
+                    <div className={`flex items-center min-w-0 ${isSidebarCollapsed ? '' : 'space-x-2.5'}`}>
+                      <div className={`shrink-0 ${item.isActive ? 'text-[#38BDF8]' : 'text-[#60A5FA]/80 group-hover:text-[#38BDF8]'}`}>
+                        {item.icon}
+                      </div>
+                      {!isSidebarCollapsed && (
+                        <span className="text-xs tracking-tight truncate">{item.label}</span>
+                      )}
+                    </div>
+
+                    {!isSidebarCollapsed && (
+                      <div className="flex items-center space-x-1 shrink-0 ml-1.5">
+                        {item.badge && (
+                          <span className={`text-[9px] font-semibold px-1.5 py-0.2 rounded border whitespace-nowrap ${badgeClass}`}>
+                            {item.badge}
+                          </span>
+                        )}
+                        {item.count !== undefined && (
+                          <span className={`text-[10px] font-mono font-medium px-1.5 py-0.2 rounded border ${
+                            item.isActive
+                              ? 'bg-[#1473E6]/35 text-sky-200 border-sky-400/35'
+                              : 'bg-slate-800/90 text-slate-300 border-slate-700/70'
+                          }`}>
+                            {item.count}
+                          </span>
+                        )}
+                        {item.showChevron && (
+                          <ChevronRight
+                            className={`w-3.5 h-3.5 ${
+                              item.isActive ? 'text-[#38BDF8]' : 'text-slate-400 opacity-0 group-hover:opacity-100 transition-opacity'
+                            }`}
+                          />
+                        )}
+                      </div>
+                    )}
+
+                    {isSidebarCollapsed && item.dotWhenCollapsed && (
+                      <span
+                        className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
+                          item.isActive ? 'bg-[#38BDF8]' : 'bg-[#60A5FA]/70'
+                        }`}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        ))}
       </nav>
 
       {/* Footer: Demo Reset Action & Platform Identity */}
