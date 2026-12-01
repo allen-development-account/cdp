@@ -1,100 +1,24 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useCDP } from '../../context/CDPContext';
 import {
-  Shield,
   ShieldAlert,
   Bell,
-  Search,
-  PlusCircle,
   CheckCircle2,
-  Lock,
   Layers,
-  Box,
-  GitMerge,
-  ChevronDown,
   Ghost,
-  SlidersHorizontal,
-  HelpCircle,
-  Globe,
-  Check,
   FlaskConical
 } from 'lucide-react';
 
 export const Header: React.FC = () => {
   const {
-    activeTab,
-    setActiveTab,
     isDemoMode,
     toggleDemoMode,
     isGhostUser,
     toggleGhostUser,
-    globalPrivacyMode,
-    setGlobalPrivacyMode,
-    terminalLogs,
-    systemMetrics,
-    sandboxes,
-    activeSandboxId,
-    setActiveSandboxId,
-    mergePolicies,
-    activeMergePolicyId,
-    setActiveMergePolicyId
+    terminalLogs
   } = useCDP();
 
   const [showNotifications, setShowNotifications] = useState(false);
-  const [showOrgDropdown, setShowOrgDropdown] = useState(false);
-  const [selectedOrg, setSelectedOrg] = useState('Acme Global Enterprise (EMEA)');
-  const orgDropdownRef = useRef<HTMLDivElement>(null);
-
-  const [showDuleDropdown, setShowDuleDropdown] = useState(false);
-  const [selectedDuleMode, setSelectedDuleMode] = useState<'DULE Mode' | 'DULE Enforced' | 'DULE Bypass'>('DULE Mode');
-  const [duleSearch, setDuleSearch] = useState('');
-  const duleDropdownRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (duleDropdownRef.current && !duleDropdownRef.current.contains(event.target as Node)) {
-        setShowDuleDropdown(false);
-      }
-      if (orgDropdownRef.current && !orgDropdownRef.current.contains(event.target as Node)) {
-        setShowOrgDropdown(false);
-      }
-    };
-    if (showDuleDropdown || showOrgDropdown) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-    };
-  }, [showDuleDropdown, showOrgDropdown]);
-
-  const duleOptions = [
-    {
-      id: 'DULE Mode' as const,
-      label: 'DULE Mode',
-      description: 'Default automated data usage labeling and policy validation',
-      badge: 'Default',
-      isEnforced: true,
-    },
-    {
-      id: 'DULE Enforced' as const,
-      label: 'DULE Enforced',
-      description: 'Strict real-time blocking of non-compliant data streams',
-      badge: 'Enforced',
-      isEnforced: true,
-    },
-    {
-      id: 'DULE Bypass' as const,
-      label: 'DULE Bypass',
-      description: 'Permissive development mode with governance checks bypassed',
-      badge: 'Bypass',
-      isEnforced: false,
-    },
-  ];
-
-  const filteredDuleOptions = duleOptions.filter(opt =>
-    opt.label.toLowerCase().includes(duleSearch.toLowerCase()) ||
-    opt.description.toLowerCase().includes(duleSearch.toLowerCase())
-  );
 
   const recentAlerts = terminalLogs.filter(l => l.level === 'warn' || l.level === 'ai' || l.level === 'success').slice(0, 5);
 
@@ -130,189 +54,6 @@ export const Header: React.FC = () => {
             <span className="font-bold text-sm tracking-tight text-white">Realtime CDP</span>
           </div>
         </div>
-      </div>
-
-      {/* Center: Center-aligned controls */}
-      <div className="flex-1 min-w-0 flex items-center justify-center gap-2 px-2">
-        {/* Org Switcher Dropdown */}
-        <div className="relative hidden md:block shrink-0" ref={orgDropdownRef}>
-          <button
-            onClick={() => setShowOrgDropdown(!showOrgDropdown)}
-            id="org-switcher-button"
-            className="flex items-center space-x-2 px-3 py-1.5 text-xs text-[#E5E5E5] bg-[#262626] hover:bg-[#2F2F2F] rounded-md transition-all font-medium border border-[#525B6A] hover:border-[#8590A2] shadow-xs cursor-pointer whitespace-nowrap shrink-0 focus:outline-none focus:ring-1 focus:ring-[#1473E6] focus:border-[#1473E6]"
-            aria-label="Select organization"
-            aria-expanded={showOrgDropdown}
-          >
-            <Globe className="w-3.5 h-3.5 text-[#1473E6] shrink-0" />
-            <span className="truncate max-w-[130px] xl:max-w-[190px] text-white font-medium">{selectedOrg}</span>
-            <ChevronDown className={`w-3.5 h-3.5 text-[#A0A0A0] shrink-0 transition-transform duration-150 ${showOrgDropdown ? 'rotate-180 text-white' : ''}`} />
-          </button>
-
-          {showOrgDropdown && (
-            <div className="absolute left-1/2 -translate-x-1/2 mt-1.5 w-64 bg-[#262626] border border-[#3E3E3E] rounded shadow-2xl py-1 z-50 text-xs text-[#E0E0E0]">
-              <div className="px-3 py-1.5 text-[10px] uppercase font-bold text-[#8E8E8E] border-b border-[#3A3A3A]">
-                Organizations
-              </div>
-              {['Acme Global Enterprise (EMEA)', 'Acme Retail Americas (US-East)', 'Acme APAC Cloud (Singapore)'].map((org) => (
-                <button
-                  key={org}
-                  onClick={() => {
-                    setSelectedOrg(org);
-                    setShowOrgDropdown(false);
-                  }}
-                  className="w-full text-left px-3 py-2 hover:bg-[#383838] flex items-center justify-between cursor-pointer"
-                >
-                  <span className="truncate">{org}</span>
-                  {selectedOrg === org && <Check className="w-3.5 h-3.5 text-[#1473E6]" />}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Vertical Divider */}
-        <div className="h-4 w-px bg-[#3A3A3A] hidden md:block shrink-0" />
-
-        {/* Sandbox Switcher (XLR8 Spectrum standard) */}
-        <div className="hidden lg:flex items-center space-x-1.5 bg-[#262626] border border-[#525B6A] hover:border-[#8590A2] px-2.5 py-1.5 rounded-md text-[11px] shadow-xs transition-colors shrink-0">
-          <Box className="w-3.5 h-3.5 text-[#1473E6] shrink-0" />
-          <span className="text-[#999999] font-medium text-[10px] whitespace-nowrap shrink-0">Sandbox:</span>
-          <select
-            value={activeSandboxId}
-            onChange={(e) => setActiveSandboxId(e.target.value)}
-            className="bg-transparent font-medium text-white text-xs focus:outline-none cursor-pointer pr-1 max-w-[165px] xl:max-w-[230px] truncate"
-          >
-            {sandboxes.map(sb => (
-              <option key={sb.id} value={sb.id} className="bg-[#262626] text-white">
-                {sb.name} ({sb.type})
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* Vertical Divider */}
-        <div className="h-4 w-px bg-[#3A3A3A] hidden lg:block shrink-0" />
-
-        {/* Global DULE Governance Dropdown */}
-        <div className="relative shrink-0" ref={duleDropdownRef}>
-          <button
-            onClick={() => setShowDuleDropdown(!showDuleDropdown)}
-            className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-md border text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-              selectedDuleMode === 'DULE Bypass'
-                ? 'bg-[#0284C7]/20 border-[#38BDF8]/40 text-[#BAE6FD] hover:bg-[#0284C7]/30'
-                : 'bg-[#1473E6]/25 border-[#60A5FA]/45 text-[#DBEAFE] hover:bg-[#1473E6]/35'
-            }`}
-            title="Select DULE Governance Mode"
-            aria-label="Select DULE Governance Mode"
-            id="dule-mode-dropdown-btn"
-          >
-            {selectedDuleMode === 'DULE Bypass' ? (
-              <ShieldAlert className="w-3.5 h-3.5 text-[#7DD3FC] shrink-0" />
-            ) : (
-              <Shield className="w-3.5 h-3.5 text-[#60A5FA] shrink-0" />
-            )}
-            <span className="font-mono text-[11px] font-bold tracking-tight whitespace-nowrap">
-              {selectedDuleMode}
-            </span>
-            <ChevronDown className={`w-3 h-3 shrink-0 transition-transform duration-150 ${showDuleDropdown ? 'rotate-180' : ''}`} />
-          </button>
-
-          {showDuleDropdown && (
-            <div className="absolute left-1/2 -translate-x-1/2 mt-1.5 w-72 bg-[#262626] border border-[#3E3E3E] rounded-lg shadow-2xl py-1.5 z-50 text-xs text-[#E0E0E0] animate-in fade-in slide-in-from-top-1 duration-150">
-              <div className="px-3 py-1.5 border-b border-[#3A3A3A] flex items-center justify-between">
-                <span className="text-[10px] uppercase font-bold text-[#8E8E8E]">
-                  DULE Governance Mode
-                </span>
-                <span className="text-[9px] px-1.5 py-0.5 rounded bg-[#333333] text-[#B0B0B0] font-mono">
-                  Policies
-                </span>
-              </div>
-
-              {/* Search / Filter Input */}
-              <div className="p-2 border-b border-[#3A3A3A]">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-[#888888] absolute left-2.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    placeholder="Search DULE mode..."
-                    value={duleSearch}
-                    onChange={(e) => setDuleSearch(e.target.value)}
-                    className="w-full bg-[#1E1E1E] border border-[#3E3E3E] rounded text-xs text-[#E0E0E0] placeholder-[#777777] pl-8 pr-2 py-1 focus:outline-none focus:border-[#1473E6]"
-                    autoFocus
-                  />
-                </div>
-              </div>
-
-              {/* Options List */}
-              <div className="py-1">
-                {filteredDuleOptions.length === 0 ? (
-                  <div className="px-3 py-3 text-center text-xs text-[#777777]">
-                    No matching DULE mode
-                  </div>
-                ) : (
-                  filteredDuleOptions.map((opt) => (
-                    <button
-                      key={opt.id}
-                      onClick={() => {
-                        setSelectedDuleMode(opt.id);
-                        setGlobalPrivacyMode(opt.isEnforced);
-                        setShowDuleDropdown(false);
-                        setDuleSearch('');
-                      }}
-                      className={`w-full px-3 py-2 text-left hover:bg-[#333333] flex items-start justify-between transition-colors cursor-pointer ${
-                        selectedDuleMode === opt.id ? 'bg-[#1E1E1E]' : ''
-                      }`}
-                    >
-                      <div className="flex items-start space-x-2.5">
-                        <div className="mt-0.5">
-                          {opt.isEnforced ? (
-                            <Shield className="w-3.5 h-3.5 text-[#60A5FA]" />
-                          ) : (
-                            <ShieldAlert className="w-3.5 h-3.5 text-[#7DD3FC]" />
-                          )}
-                        </div>
-                        <div>
-                          <div className="flex items-center space-x-2">
-                            <span className={`font-semibold text-xs ${
-                              selectedDuleMode === opt.id ? 'text-white' : 'text-[#CCCCCC]'
-                            }`}>
-                              {opt.label}
-                            </span>
-                            <span className={`text-[9px] px-1.5 py-0.2 rounded font-medium ${
-                              opt.badge === 'Default'
-                                ? 'bg-[#1473E6]/20 text-[#93C5FD] border border-[#1473E6]/35'
-                                : opt.badge === 'Enforced'
-                                ? 'bg-[#2563EB]/25 text-[#BFDBFE] border border-[#60A5FA]/35'
-                                : 'bg-[#0284C7]/25 text-[#BAE6FD] border border-[#38BDF8]/35'
-                            }`}>
-                              {opt.badge}
-                            </span>
-                          </div>
-                          <p className="text-[10px] text-[#9E9E9E] mt-0.5 leading-snug">
-                            {opt.description}
-                          </p>
-                        </div>
-                      </div>
-                      {selectedDuleMode === opt.id && (
-                        <Check className="w-3.5 h-3.5 text-[#1473E6] shrink-0 mt-0.5" />
-                      )}
-                    </button>
-                  ))
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Quick Ingest Event */}
-        <button
-          onClick={() => setActiveTab('ingestion')}
-          className="hidden sm:flex items-center space-x-1.5 bg-[#1473E6] hover:bg-[#0D66D0] text-white text-xs font-semibold px-3 py-1.5 rounded-md shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          title="Quick Ingest Data Stream"
-        >
-          <PlusCircle className="w-3.5 h-3.5 shrink-0" />
-          <span>Ingest</span>
-        </button>
       </div>
 
       {/* Right: Controls & Profile */}
