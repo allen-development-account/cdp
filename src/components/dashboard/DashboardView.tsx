@@ -89,7 +89,7 @@ export const DashboardView: React.FC = () => {
           <PageBackButton fallbackTab="home" fallbackLabel="Home" />
           <div>
             <div className="flex items-center space-x-2 text-xs text-blue-100 mb-0.5">
-              <span>XLR8 Platform</span>
+              <span>Realtime CDP</span>
               <span>/</span>
               <span className="font-medium text-white">Real-Time Customer Data Platform</span>
             </div>
@@ -160,7 +160,7 @@ export const DashboardView: React.FC = () => {
             </div>
             <div>
               <div className="flex items-center space-x-2 flex-wrap gap-y-1">
-                <h3 className="text-xs font-bold text-white uppercase tracking-wide">XLR8 GenStudio & Autonomous Copilot</h3>
+                <h3 className="text-xs font-bold text-white uppercase tracking-wide">Realtime CDP GenStudio & Autonomous Copilot</h3>
                 <span className="text-[10px] bg-white/15 text-white font-semibold px-2 py-0.5 rounded border border-white/25">
                   Natural Language SQL + Self-Healing
                 </span>

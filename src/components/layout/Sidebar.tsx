@@ -19,7 +19,8 @@ import {
   LifeBuoy,
   Award,
   Compass,
-  ShoppingBag
+  ShoppingBag,
+  Receipt
 } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
@@ -272,7 +273,7 @@ export const Sidebar: React.FC = () => {
                 ? 'bg-gradient-to-r from-[#1473E6]/30 to-[#0D66D0]/15 text-white font-semibold border border-[#38BDF8]/30 shadow-xs'
                 : 'text-slate-300 hover:bg-white/[0.07] hover:text-white font-normal border border-transparent'
             }`}
-            title="XLR8 AI Support (Screenshot & Query Troubleshooting)"
+            title="Realtime CDP AI Support (Screenshot & Query Troubleshooting)"
           >
             {activeTab === 'ai_support' && (
               <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-gradient-to-b from-[#38BDF8] to-[#1473E6] rounded-r" />
@@ -281,7 +282,7 @@ export const Sidebar: React.FC = () => {
               <div className={activeTab === 'ai_support' ? 'text-[#38BDF8]' : 'text-[#60A5FA]/80 group-hover:text-[#38BDF8]'}>
                 <Bot className="w-4 h-4" />
               </div>
-              {!isSidebarCollapsed && <span className="text-xs tracking-tight font-medium">XLR8 AI Support</span>}
+              {!isSidebarCollapsed && <span className="text-xs tracking-tight font-medium">Realtime CDP AI Support</span>}
             </div>
             {!isSidebarCollapsed && (
               <ChevronRight
@@ -350,6 +351,46 @@ export const Sidebar: React.FC = () => {
               <span className="text-[9px] font-bold bg-[#1473E6]/25 text-sky-200 px-1.5 py-0.2 rounded border border-sky-400/30 shrink-0">
                 DW
               </span>
+            )}
+          </button>
+
+          {/* 6. PACT — PROGRAMMATIC ADVERTISING COST TRANSPARENCY */}
+          <button
+            id="sidebar-nav-pact"
+            onClick={() => navigateFromSidebar('pact')}
+            className={`w-full flex items-center ${
+              isSidebarCollapsed ? 'justify-center p-2' : 'justify-between px-3 py-2'
+            } rounded-lg transition-all text-left relative group cursor-pointer ${
+              activeTab === 'pact'
+                ? 'bg-gradient-to-r from-[#1473E6]/30 to-[#0D66D0]/15 text-white font-semibold border border-[#38BDF8]/30 shadow-xs'
+                : 'text-slate-300 hover:bg-white/[0.07] hover:text-white font-normal border border-transparent'
+            }`}
+            title="PACT — Programmatic Advertising Cost Transparency"
+          >
+            {activeTab === 'pact' && (
+              <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-gradient-to-b from-[#38BDF8] to-[#1473E6] rounded-r" />
+            )}
+            <div className={`flex items-center min-w-0 ${isSidebarCollapsed ? '' : 'space-x-2.5'}`}>
+              <div className={`shrink-0 ${activeTab === 'pact' ? 'text-[#38BDF8]' : 'text-[#60A5FA]/80 group-hover:text-[#38BDF8]'}`}>
+                <Receipt className="w-4 h-4" />
+              </div>
+              {!isSidebarCollapsed && <span className="text-xs tracking-tight truncate font-medium">PACT</span>}
+            </div>
+            {!isSidebarCollapsed && (
+              <div className="flex items-center space-x-1 shrink-0">
+                <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded border ${
+                  activeTab === 'pact'
+                    ? 'bg-[#1473E6]/35 text-sky-200 border-sky-400/35'
+                    : 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30'
+                }`}>
+                  Cost
+                </span>
+                <ChevronRight
+                  className={`w-3.5 h-3.5 ${
+                    activeTab === 'pact' ? 'text-[#38BDF8]' : 'text-slate-400 opacity-0 group-hover:opacity-100 transition-opacity'
+                  }`}
+                />
+              </div>
             )}
           </button>
         </div>
@@ -454,7 +495,7 @@ export const Sidebar: React.FC = () => {
                   ? 'bg-gradient-to-r from-[#1473E6]/30 to-[#0D66D0]/15 text-white font-semibold border border-[#38BDF8]/30 shadow-xs'
                   : 'text-slate-300 hover:bg-white/[0.07] hover:text-white font-normal border border-transparent'
               }`}
-              title="Why Choose XLR8 Realtime CDP? (vs Adobe RT-CDP)"
+              title="Why Choose Realtime CDP? (vs Adobe RT-CDP)"
             >
               {activeTab === 'why_excelr8' && (
                 <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-gradient-to-b from-[#38BDF8] to-[#1473E6] rounded-r" />
@@ -463,7 +504,7 @@ export const Sidebar: React.FC = () => {
                 <div className={activeTab === 'why_excelr8' ? 'text-[#38BDF8]' : 'text-[#60A5FA]/80 group-hover:text-[#38BDF8]'}>
                   <Award className="w-4 h-4" />
                 </div>
-                {!isSidebarCollapsed && <span className="text-xs tracking-tight font-medium">Why Choose XLR8?</span>}
+                {!isSidebarCollapsed && <span className="text-xs tracking-tight font-medium">Why Choose Realtime CDP?</span>}
               </div>
               {!isSidebarCollapsed && (
                 <div className="flex items-center space-x-1 shrink-0">
@@ -531,7 +572,7 @@ export const Sidebar: React.FC = () => {
 
         {!isSidebarCollapsed && (
           <div className="px-2 py-0.5 flex items-center justify-between text-[10px] text-slate-400">
-            <span>XLR8 Realtime CDP</span>
+            <span>Realtime CDP</span>
             <span className="font-mono text-slate-300">v4.12.0</span>
           </div>
         )}

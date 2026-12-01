@@ -106,7 +106,7 @@ export const Header: React.FC = () => {
         <div className="flex items-center space-x-2.5">
           <div 
             className="w-7 h-7 rounded bg-gradient-to-br from-[#1473E6] via-[#0D66D0] to-[#084A9E] border border-[#3889EB]/50 flex items-center justify-center shadow-xs"
-            title="XLR8 Realtime CDP - Customer Data Platform"
+            title="Realtime CDP - Customer Data Platform"
           >
             <svg 
               viewBox="0 0 24 24" 
@@ -127,9 +127,7 @@ export const Header: React.FC = () => {
             </svg>
           </div>
           <div className="flex items-center space-x-2">
-            <span className="font-bold text-sm tracking-tight text-white">XLR8</span>
-            <span className="text-[#666666] font-light">|</span>
-            <span className="text-xs text-[#D5D5D5] font-normal hidden sm:inline">Realtime CDP</span>
+            <span className="font-bold text-sm tracking-tight text-white">Realtime CDP</span>
           </div>
         </div>
       </div>
@@ -358,7 +356,7 @@ export const Header: React.FC = () => {
           <button
             onClick={() => setShowNotifications(!showNotifications)}
             className="w-8 h-8 rounded text-[#CCCCCC] hover:text-white hover:bg-[#2C2C2C] flex items-center justify-center transition-colors relative"
-            title="XLR8 Platform System Alerts"
+            title="Realtime CDP System Alerts"
           >
             <Bell className="w-4 h-4" />
             <span className="w-2 h-2 rounded-full bg-[#1473E6] absolute top-1.5 right-1.5 ring-2 ring-[#1E1E1E]" />
@@ -399,8 +397,8 @@ export const Header: React.FC = () => {
         </div>
 
         {/* User Profile Avatar (Spectrum circle avatar) */}
-        <div className="w-7 h-7 rounded-full bg-[#383838] border border-[#505050] flex items-center justify-center font-bold text-xs text-white" title="XLR8 Platform Admin">
-          XL
+        <div className="w-7 h-7 rounded-full bg-[#383838] border border-[#505050] flex items-center justify-center font-bold text-xs text-white" title="Realtime CDP Admin">
+          RC
         </div>
       </div>
     </header>

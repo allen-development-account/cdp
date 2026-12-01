@@ -529,6 +529,7 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       case 'journeys':
         return 'hub_intelligence';
       case 'ai_support':
+      case 'pact':
         return 'home';
       case 'hub_data_management':
       case 'hub_connections':
@@ -549,6 +550,7 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       case 'home': return 'Home';
       case 'get_started': return 'Get Started (Guided Steps)';
       case 'dashboard': return 'Overview & Telemetry';
+      case 'pact': return 'PACT — Cost Transparency';
       case 'hub_data_management': return 'Data Management';
       case 'hub_connections': return 'Connections';
       case 'hub_customers': return 'Customers';
@@ -583,7 +585,7 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       case 'audit_logs': return 'Audit Logs';
       case 'agentic_studio': return 'AI Copilot';
       case 'journeys': return 'Journey Canvas';
-      case 'ai_support': return 'XLR8 AI Support';
+      case 'ai_support': return 'Realtime CDP AI Support';
       default: return tab;
     }
   }, []);

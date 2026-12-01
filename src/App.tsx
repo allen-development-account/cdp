@@ -33,6 +33,7 @@ import { AppDrawerPageView } from './components/drawer/AppDrawerPageView';
 import { GetStartedGuidedView } from './components/walkthrough/GetStartedGuidedView';
 import { LiveEcommerceStorefrontView } from './components/ecommerce/LiveEcommerceStorefrontView';
 import { DatabricksWarehouseView } from './components/federated/DatabricksWarehouseView';
+import { PactTransparencyView } from './components/pact/PactTransparencyView';
 
 const MainContent: React.FC = () => {
   const { activeTab, goBack, goForward, canGoBack, canGoForward, toggleSidebar } = useCDP();
@@ -120,6 +121,7 @@ const MainContent: React.FC = () => {
           {activeTab === 'audit_logs' && <AuditLogsView />}
           {activeTab === 'ai_support' && <XLR8AISupportView />}
           {activeTab === 'why_excelr8' && <WhyChooseExcelR8View />}
+          {activeTab === 'pact' && <PactTransparencyView />}
         </main>
       </div>
     </div>

@@ -24,10 +24,10 @@ export const HomePageView: React.FC = () => {
         <div className="bg-gradient-to-br from-[#0B2E58] via-[#0E4988] to-[#1473E6] rounded-2xl border border-[#2B73C4]/40 p-8 shadow-sm relative overflow-hidden text-white">
           <div className="relative z-10 space-y-2.5 max-w-2xl">
             <span className="inline-block px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-white/15 text-white border border-white/25">
-              XLR8 Realtime CDP
+              Realtime CDP
             </span>
             <h1 className="text-2xl lg:text-3xl font-bold text-white tracking-tight">
-              Welcome to XLR8 Realtime CDP
+              Welcome to Realtime CDP
             </h1>
             <p className="text-sm text-blue-100 leading-relaxed">
               Enterprise Real-Time Customer Data Platform unifying multi-channel customer data into real-time 360 profiles with DULE governance and instant destination activation.
@@ -51,7 +51,7 @@ export const HomePageView: React.FC = () => {
                 </div>
                 <div className="min-w-0">
                   <h2 className="text-sm font-bold text-[#1E2229] truncate">
-                    XLR8 AI Support
+                    Realtime CDP AI Support
                   </h2>
                   <p className="text-xs text-[#596780] truncate">
                     Screenshot &amp; multimodal troubleshooting
@@ -75,7 +75,7 @@ export const HomePageView: React.FC = () => {
                   onClick={() => setActiveTab('ai_support')}
                   className="px-4 py-2 rounded-lg bg-[#1473E6] hover:bg-[#0D66D0] text-white text-xs font-semibold inline-flex items-center space-x-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                 >
-                  <span>Open XLR8 AI Support</span>
+                  <span>Open Realtime CDP AI Support</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -96,7 +96,7 @@ export const HomePageView: React.FC = () => {
                 </div>
                 <div className="min-w-0">
                   <h2 className="text-sm font-bold text-[#1E2229] truncate">
-                    Why Choose XLR8 Realtime CDP?
+                    Why Choose Realtime CDP?
                   </h2>
                   <p className="text-xs text-[#596780] truncate">
                     Adobe RT-CDP comparison matrix

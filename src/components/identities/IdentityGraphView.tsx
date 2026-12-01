@@ -869,7 +869,7 @@ export const IdentityGraphView: React.FC = () => {
             </div>
             <div className="p-5 space-y-3">
             <p className="text-xs text-[#596780] leading-relaxed">
-              When a visitor signs in, the XLR8 Identity Service receives both the client-side ECID and the authenticated hash. It immediately executes a graph traversal across the cluster database, merging previous unauthenticated event histories into the unified customer profile timeline.
+              When a visitor signs in, the Realtime CDP Identity Service receives both the client-side ECID and the authenticated hash. It immediately executes a graph traversal across the cluster database, merging previous unauthenticated event histories into the unified customer profile timeline.
             </p>
             <div className="p-3 bg-[#F8FAFC] rounded border border-[#E1E5EA] space-y-2 text-xs">
               <div className="font-bold text-[#1E2229]">Graph Invariants:</div>

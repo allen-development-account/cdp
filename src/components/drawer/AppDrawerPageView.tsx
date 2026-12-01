@@ -537,12 +537,12 @@ export const AppDrawerPageView: React.FC<AppDrawerPageViewProps> = ({ category: 
         {
           id: 'why_excelr8',
           tabId: 'why_excelr8',
-          title: 'Why Choose XLR8 Realtime CDP?',
+          title: 'Why Choose Realtime CDP?',
           badge: 'vs Adobe',
           badgeColor: 'bg-[#EBF3FC] text-[#0A4BB5] border-[#BFDBFE]',
           icon: <Award className="w-6 h-6 text-white" />,
           iconBg: 'bg-gradient-to-br from-[#0369A1] to-[#1E3A8A]',
-          description: 'Side-by-side architectural and operational evaluation matrix comparing Adobe Real-Time CDP vs. XLR8 Realtime CDP.',
+          description: 'Side-by-side architectural and operational evaluation matrix comparing Adobe Real-Time CDP vs. Realtime CDP.',
           metrics: '100% XDM/DULE Parity + Visual Simulators',
           tags: ['Adobe Comparison', 'XDM Parity', 'DULE Compliance', 'Evaluation Matrix']
         }
@@ -588,7 +588,7 @@ export const AppDrawerPageView: React.FC<AppDrawerPageViewProps> = ({ category: 
               <div className="flex items-center space-x-2 mb-1.5">
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold font-mono tracking-wider uppercase border shadow-2xs bg-white/15 text-white border-white/25">
                   <span className="w-1.5 h-1.5 rounded-full bg-white" />
-                  XLR8 Enterprise Hub
+                  Realtime CDP Enterprise Hub
                 </span>
               </div>
 

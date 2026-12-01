@@ -226,7 +226,7 @@ export const WhyChooseExcelR8View: React.FC = () => {
         <div className="max-w-5xl mx-auto px-4 sm:px-8 pt-6 pb-14 space-y-7">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <PageBackButton
-              customLabel="Back to Why Choose XLR8"
+              customLabel="Back to Why Choose Realtime CDP"
               onCustomBack={() => openScreen('overview')}
               showForward={false}
             />
@@ -249,7 +249,7 @@ export const WhyChooseExcelR8View: React.FC = () => {
                 Technical Comparison
               </p>
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
-                Adobe RT-CDP vs. XLR8 CDP
+                Adobe RT-CDP vs. Realtime CDP
               </h1>
               <p className="mt-2.5 text-sm sm:text-base text-[#D9E6FA] max-w-2xl leading-relaxed">
                 A crisp, side-by-side summary of core platform capabilities—kept concise so you can compare key differences in seconds.
@@ -284,7 +284,7 @@ export const WhyChooseExcelR8View: React.FC = () => {
                   <tr className="bg-gradient-to-r from-[#0C274E] via-[#123D7A] to-[#145BB8] text-xs font-semibold uppercase tracking-wider text-white">
                     <th className="px-6 py-4">Capability</th>
                     <th className="px-6 py-4 text-[#C9DCFA]">Adobe RT-CDP</th>
-                    <th className="px-6 py-4 text-white">XLR8 CDP</th>
+                    <th className="px-6 py-4 text-white">Realtime CDP</th>
                     <th className="px-6 py-4 text-[#C9DCFA]">Key Difference</th>
                     <th className="px-6 py-4 text-right text-[#C9DCFA]">Open</th>
                   </tr>
@@ -336,7 +336,7 @@ export const WhyChooseExcelR8View: React.FC = () => {
                 Want to return to the overview?
               </p>
               <p className="text-xs text-[#525B69] mt-0.5">
-                Go back to see how XLR8 simplifies day-to-day workflows for every team member.
+                Go back to see how Realtime CDP simplifies day-to-day workflows for every team member.
               </p>
             </div>
             <button
@@ -345,7 +345,7 @@ export const WhyChooseExcelR8View: React.FC = () => {
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold text-[#0F172A] bg-white border border-[#CBD5E1] hover:border-[#1473E6] hover:text-[#1473E6] shadow-2xs transition-all whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" />
-              <span>Back to Why Choose XLR8</span>
+              <span>Back to Why Choose Realtime CDP</span>
             </button>
           </div>
         </div>
@@ -382,10 +382,10 @@ export const WhyChooseExcelR8View: React.FC = () => {
               Simple by Design
             </p>
             <h1 className="text-3xl sm:text-4xl font-bold text-white tracking-tight leading-tight">
-              Why Choose XLR8 CDP Over Adobe CDP?
+              Why Choose Realtime CDP Over Adobe CDP?
             </h1>
             <p className="mt-4 text-base sm:text-lg text-[#DCE8FA] leading-relaxed">
-              Customer data platforms should feel clear and approachable—not overwhelming. XLR8 brings everything into a calmer, cleaner workspace so anyone on your team can get started without heavy training.
+              Customer data platforms should feel clear and approachable—not overwhelming. Realtime CDP brings everything into a calmer, cleaner workspace so anyone on your team can get started without heavy training.
             </p>
           </div>
 
@@ -486,7 +486,7 @@ export const WhyChooseExcelR8View: React.FC = () => {
                   <tr className="bg-gradient-to-r from-[#0C274E] via-[#123D7A] to-[#145BB8] text-xs font-semibold uppercase tracking-wider text-white">
                     <th className="px-6 py-4">What Matters</th>
                     <th className="px-6 py-4 text-[#C9DCFA]">Adobe CDP</th>
-                    <th className="px-6 py-4 text-white">XLR8 CDP</th>
+                    <th className="px-6 py-4 text-white">Realtime CDP</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E9EEF5] text-sm">

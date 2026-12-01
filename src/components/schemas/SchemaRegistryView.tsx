@@ -157,7 +157,7 @@ export const SchemaRegistryView: React.FC = () => {
             <div className="max-w-md mx-auto space-y-1.5">
               <h3 className="text-base font-bold text-[#1E2229]">No Schemas in Active Sandbox</h3>
               <p className="text-xs text-[#596780] leading-relaxed">
-                Create a new custom Experience Data Model (XDM) schema from scratch, or start immediately from an industry-standard XLR8 Real-Time CDP blueprint.
+                Create a new custom Experience Data Model (XDM) schema from scratch, or start immediately from an industry-standard Realtime CDP blueprint.
               </p>
             </div>
 

@@ -77,13 +77,13 @@ export const XLR8AISupportView: React.FC = () => {
       {
         id: 'msg-welcome',
         role: 'assistant',
-        text: `### 👋 Welcome to XLR8 AI Support
+        text: `### 👋 Welcome to Realtime CDP AI Support
 
-I am your dedicated enterprise troubleshooting and guidance agent for **XLR8 Realtime CDP**.
+I am your dedicated enterprise troubleshooting and guidance agent for **Realtime CDP**.
 
 Whenever you encounter an issue or have questions, ask your question below — I will diagnose the root cause and provide step-by-step resolution instructions.`,
         timestamp: 'Just now',
-        model: 'xlr8-copilot'
+        model: 'realtime-cdp-copilot'
       }
     ];
   });
@@ -225,7 +225,7 @@ Whenever you encounter an issue or have questions, ask your question below — I
           imageMimeType: currentImageMime || 'image/png',
           history: cleanHistory,
           context: {
-            platform: 'XLR8 Realtime CDP',
+            platform: 'Realtime CDP',
             activeSandbox: activeSandboxId,
             liveStreamConnected: isLiveStreamConnected,
             schemasCount: schemas.length,
@@ -333,9 +333,9 @@ ${err?.message || 'Unable to reach the Gemini support service.'}`,
         role: 'assistant',
         text: `### 🔄 Session Reset
 
-Chat session cleared. You can paste a new screenshot with **Ctrl+V** (or **⌘+V**) or type your query below to troubleshoot any part of the **XLR8 Realtime CDP** platform.`,
+Chat session cleared. You can paste a new screenshot with **Ctrl+V** (or **⌘+V**) or type your query below to troubleshoot any part of the **Realtime CDP** platform.`,
         timestamp: 'Just now',
-        model: 'xlr8-copilot'
+        model: 'realtime-cdp-copilot'
       }
     ]);
   };
@@ -476,7 +476,7 @@ Chat session cleared. You can paste a new screenshot with **Ctrl+V** (or **⌘+V
             </div>
             <div>
               <div className="flex items-center space-x-2">
-                <h1 className="text-sm font-bold text-white tracking-tight">XLR8 AI Support</h1>
+                <h1 className="text-sm font-bold text-white tracking-tight">Realtime CDP AI Support</h1>
                 <span className="text-[10px] font-bold uppercase tracking-wider bg-white/15 text-sky-200 px-2 py-0.5 rounded-full border border-sky-300/40 flex items-center space-x-1">
                   <span className="w-1.5 h-1.5 rounded-full bg-sky-300 animate-pulse" />
                   <span>Multimodal Active</span>
@@ -585,7 +585,7 @@ Chat session cleared. You can paste a new screenshot with **Ctrl+V** (or **⌘+V
                     </div>
                     <span
                       className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-[#0EA5E9] border-2 border-white flex items-center justify-center shadow-xs"
-                      title="XLR8 AI Mascot Active"
+                      title="Realtime CDP AI Mascot Active"
                     >
                       <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
                     </span>
@@ -593,26 +593,26 @@ Chat session cleared. You can paste a new screenshot with **Ctrl+V** (or **⌘+V
 
                   {/* Brand & Copilot Tag */}
                   <div className="flex items-center justify-center space-x-2">
-                    <span className="text-xs font-bold text-[#1473E6]">XLR8 AI Support</span>
+                    <span className="text-xs font-bold text-[#1473E6]">Realtime CDP AI Support</span>
                     <span className="text-[10px] bg-[#EBF3FC] text-[#0D66D0] px-2 py-0.5 rounded-md font-mono border border-[#BFDBFE]">
-                      {messages[0].model || 'xlr8-copilot'}
+                      {messages[0].model || 'realtime-cdp-copilot'}
                     </span>
                   </div>
 
                   {/* Centered Welcome Copy */}
                   <div className="space-y-2.5 max-w-lg">
                     <h2 className="text-xl font-bold text-[#1E2229] tracking-tight">
-                      {messages[0].id === 'msg-reset' ? 'Session Reset' : 'Welcome to XLR8 AI Support'}
+                      {messages[0].id === 'msg-reset' ? 'Session Reset' : 'Welcome to Realtime CDP AI Support'}
                     </h2>
                     {messages[0].id === 'msg-reset' ? (
                       <p className="text-sm text-[#4B5563] leading-relaxed">
-                        Chat session cleared. Paste a new screenshot with <kbd className="px-1.5 py-0.5 font-mono text-xs bg-[#F2F4F7] rounded border border-[#E1E5EA] text-[#0D66D0]">Ctrl+V</kbd> (or <kbd className="px-1.5 py-0.5 font-mono text-xs bg-[#F2F4F7] rounded border border-[#E1E5EA] text-[#0D66D0]">⌘+V</kbd>) or type your query below to troubleshoot any part of the <strong className="text-[#1E2229]">XLR8 Realtime CDP</strong> platform.
+                        Chat session cleared. Paste a new screenshot with <kbd className="px-1.5 py-0.5 font-mono text-xs bg-[#F2F4F7] rounded border border-[#E1E5EA] text-[#0D66D0]">Ctrl+V</kbd> (or <kbd className="px-1.5 py-0.5 font-mono text-xs bg-[#F2F4F7] rounded border border-[#E1E5EA] text-[#0D66D0]">⌘+V</kbd>) or type your query below to troubleshoot any part of the <strong className="text-[#1E2229]">Realtime CDP</strong> platform.
                       </p>
                     ) : (
                       <>
                         <p className="text-sm text-[#4B5563] leading-relaxed">
                           I am your dedicated enterprise troubleshooting and guidance agent for{' '}
-                          <strong className="text-[#1E2229]">XLR8 Realtime CDP</strong>.
+                          <strong className="text-[#1E2229]">Realtime CDP</strong>.
                         </p>
                         <p className="text-sm text-[#4B5563] leading-relaxed">
                           Whenever you encounter an issue or have questions, ask your question below — I will diagnose the root cause and provide step-by-step resolution instructions.
@@ -662,7 +662,7 @@ Chat session cleared. You can paste a new screenshot with **Ctrl+V** (or **⌘+V
                           <div className="w-5 h-5 rounded-md bg-gradient-to-br from-[#38BDF8] to-[#1473E6] text-white flex items-center justify-center shadow-2xs">
                             <Bot className="w-3 h-3" />
                           </div>
-                          <span className="font-semibold text-[#1473E6]">XLR8 AI Support</span>
+                          <span className="font-semibold text-[#1473E6]">Realtime CDP AI Support</span>
                           <span>•</span>
                           <span>{msg.timestamp}</span>
                           {msg.model && (
@@ -773,7 +773,7 @@ Chat session cleared. You can paste a new screenshot with **Ctrl+V** (or **⌘+V
                       <div className="w-5 h-5 rounded-md bg-gradient-to-br from-[#38BDF8] to-[#1473E6] text-white flex items-center justify-center shadow-2xs">
                         <Bot className="w-3 h-3" />
                       </div>
-                      <span className="font-semibold text-[#1473E6]">XLR8 AI Support</span>
+                      <span className="font-semibold text-[#1473E6]">Realtime CDP AI Support</span>
                       <span>•</span>
                       <span>Analyzing screenshot...</span>
                     </div>
@@ -893,7 +893,7 @@ Chat session cleared. You can paste a new screenshot with **Ctrl+V** (or **⌘+V
               </div>
 
               <div className="mt-2 flex items-center justify-between text-[10px] text-[#262A33]">
-                <span>XLR8 Realtime CDP Support • Powered by Gemini Multimodal Reasoning</span>
+                <span>Realtime CDP Support • Powered by Gemini Multimodal Reasoning</span>
                 <span className="hidden sm:inline">Use Shift + Enter for new lines</span>
               </div>
             </div>

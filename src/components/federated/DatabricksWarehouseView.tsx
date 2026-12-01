@@ -879,7 +879,7 @@ export const DatabricksWarehouseView: React.FC = () => {
             </div>
 
             <p className="text-xs text-[#475569]">
-              Credentials are transmitted to the server runtime only and never stored in browser storage. On handshake, XLR8 automatically bootstraps Unity Catalog Delta tables via SQL Statement Execution API v2.0.
+              Credentials are transmitted to the server runtime only and never stored in browser storage. On handshake, Realtime CDP automatically bootstraps Unity Catalog Delta tables via SQL Statement Execution API v2.0.
             </p>
 
             {connectError && (
