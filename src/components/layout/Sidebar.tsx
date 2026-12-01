@@ -11,7 +11,6 @@ import {
   Cpu,
   ShieldCheck,
   Sparkles,
-  RotateCcw,
   ChevronRight,
   PanelLeftClose,
   PanelLeftOpen,
@@ -27,14 +26,12 @@ export const Sidebar: React.FC = () => {
   const {
     activeTab,
     setActiveTab,
-    resetToDefaults,
     schemas,
     datasets,
     destinations,
     ingestionSources,
     audiences,
     anomalies,
-    isDemoMode,
     isSidebarCollapsed,
     toggleSidebar,
     openGuidedOverview,
@@ -452,27 +449,15 @@ export const Sidebar: React.FC = () => {
         ))}
       </nav>
 
-      {/* Footer: Demo Reset Action & Platform Identity */}
-      <div className={`border-t border-slate-800/80 bg-[#090E1A]/75 ${isSidebarCollapsed ? 'p-2 flex flex-col items-center space-y-2' : 'p-2.5 space-y-2'}`}>
-        <button
-          onClick={resetToDefaults}
-          className={`${
-            isSidebarCollapsed ? 'w-10 h-9 p-0' : 'w-full py-1.5 px-2'
-          } flex items-center justify-center space-x-1.5 bg-slate-800/80 hover:bg-slate-700/80 text-slate-200 hover:text-white text-[11px] font-medium rounded-lg border border-slate-700/80 transition-colors shadow-2xs cursor-pointer`}
-          title={isDemoMode ? 'Reset demo data to initial state' : 'Reset workspace to clean fresh state'}
-          aria-label={isDemoMode ? 'Reset demo engine' : 'Reset clean slate'}
-        >
-          <RotateCcw className="w-3 h-3 text-[#38BDF8]" />
-          {!isSidebarCollapsed && <span>{isDemoMode ? 'Reset Demo Engine' : 'Reset Clean Slate'}</span>}
-        </button>
-
-        {!isSidebarCollapsed && (
+      {/* Footer: Platform Identity */}
+      {!isSidebarCollapsed && (
+        <div className="border-t border-slate-800/80 bg-[#090E1A]/75 p-2.5">
           <div className="px-2 py-0.5 flex items-center justify-between text-[10px] text-slate-400">
             <span>Realtime CDP</span>
             <span className="font-mono text-slate-300">v4.12.0</span>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </aside>
   );
 };

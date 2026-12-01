@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
 import {
   SchemaDefinition,
+  SchemaDraftConfig,
   Dataset,
   SchemaField,
   CustomerProfile,
@@ -233,6 +234,8 @@ interface CDPContextType {
   resetPlatformDemo: () => Promise<void>;
   editingSchemaId: string | null;
   setEditingSchemaId: (id: string | null) => void;
+  schemaDraft: SchemaDraftConfig | null;
+  setSchemaDraft: (draft: SchemaDraftConfig | null) => void;
   mergeProfiles: (sourceProfileId: string, targetProfileId: string, confidenceScore?: number, reason?: string) => boolean;
   splitProfileIdentity: (profileId: string, identityId: string) => boolean;
   recalculateCalculatedAttributes: () => Record<string, any>;
@@ -367,6 +370,7 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const [globalPrivacyMode, setGlobalPrivacyMode] = useState<boolean>(true);
   const [editingSchemaId, setEditingSchemaId] = useState<string | null>(null);
+  const [schemaDraft, setSchemaDraft] = useState<SchemaDraftConfig | null>(null);
   const [uiMode, setUiModeState] = useState<'minimal' | 'pro'>(() => {
     try {
       const saved = localStorage.getItem('nexus_cdp_ui_mode');
@@ -3320,6 +3324,8 @@ ${isZeroCopy ? "JOIN ENTERPRISE_DW.PUBLIC.CUSTOMER_360_VIEW dw ON p.primary_emai
         resetPlatformDemo,
         editingSchemaId,
         setEditingSchemaId,
+        schemaDraft,
+        setSchemaDraft,
         mergeProfiles,
         splitProfileIdentity,
         recalculateCalculatedAttributes,

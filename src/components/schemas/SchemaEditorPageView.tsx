@@ -55,6 +55,8 @@ export const SchemaEditorPageView: React.FC<SchemaEditorPageViewProps> = ({ onBa
     datasets,
     editingSchemaId,
     setEditingSchemaId,
+    schemaDraft,
+    setSchemaDraft,
     setActiveTab,
     setIsSidebarCollapsed,
     addTerminalLog,
@@ -77,30 +79,59 @@ export const SchemaEditorPageView: React.FC<SchemaEditorPageViewProps> = ({ onBa
     return schemas.find(s => s.id === editingSchemaId) || null;
   }, [editingSchemaId, schemas]);
 
+  const activeDraft = !existingSchema ? schemaDraft : null;
+
   // Schema General Metadata
   const [schemaName, setSchemaName] = useState<string>(
-    existingSchema ? existingSchema.name : 'Customer Profile Schema'
+    existingSchema
+      ? existingSchema.name
+      : activeDraft
+      ? activeDraft.name
+      : 'Customer Profile Schema'
   );
   const [schemaDescription, setSchemaDescription] = useState<string>(
-    existingSchema ? existingSchema.description : 'Canonical omnichannel individual profile model with deterministic identity stitching.'
+    existingSchema
+      ? existingSchema.description
+      : activeDraft
+      ? activeDraft.description
+      : 'Canonical omnichannel individual profile model with deterministic identity stitching.'
   );
   const [selectedClassId, setSelectedClassId] = useState<XdmClassDefinition['id']>(
-    existingSchema ? existingSchema.category : 'Profile'
+    existingSchema
+      ? existingSchema.category
+      : activeDraft
+      ? activeDraft.category
+      : 'Profile'
   );
   const [version, setVersion] = useState<string>(
-    existingSchema ? existingSchema.version : '1.0.0'
+    existingSchema
+      ? existingSchema.version
+      : activeDraft
+      ? activeDraft.version
+      : '1.0.0'
   );
   const [tenantNamespace, setTenantNamespace] = useState<string>(
-    existingSchema ? existingSchema.tenantNamespace || '_tenant' : '_tenant'
+    existingSchema
+      ? existingSchema.tenantNamespace || '_tenant'
+      : activeDraft
+      ? activeDraft.tenantNamespace || '_tenant'
+      : '_tenant'
   );
   const [isProfileEnabled, setIsProfileEnabled] = useState<boolean>(
-    existingSchema ? existingSchema.status === 'Enabled for Profile' : true
+    existingSchema
+      ? existingSchema.status === 'Enabled for Profile'
+      : activeDraft
+      ? activeDraft.isProfileEnabled
+      : true
   );
 
   // Attached Field Groups
   const [attachedGroupIds, setAttachedGroupIds] = useState<string[]>(() => {
     if (existingSchema?.fieldGroups && existingSchema.fieldGroups.length > 0) {
       return existingSchema.fieldGroups;
+    }
+    if (activeDraft) {
+      return activeDraft.fieldGroupIds;
     }
     // Default standard field groups for profile
     return ['fg_demographic_details', 'fg_personal_contact_details', 'fg_identity_descriptors'];
@@ -111,20 +142,85 @@ export const SchemaEditorPageView: React.FC<SchemaEditorPageViewProps> = ({ onBa
     if (existingSchema && existingSchema.fields.length > 0) {
       return existingSchema.fields;
     }
-    // Pre-populate with fields from default attached groups
-    const defaultFields: SchemaField[] = [];
-    const initialGroups = STANDARD_FIELD_GROUPS.filter(g =>
-      ['fg_demographic_details', 'fg_personal_contact_details', 'fg_identity_descriptors'].includes(g.id)
-    );
-    initialGroups.forEach(g => {
+    const targetGroupIds = activeDraft
+      ? activeDraft.fieldGroupIds
+      : ['fg_demographic_details', 'fg_personal_contact_details', 'fg_identity_descriptors'];
+    const initialFields: SchemaField[] = [];
+    const seenNames = new Set<string>();
+    STANDARD_FIELD_GROUPS.filter(g => targetGroupIds.includes(g.id)).forEach(g => {
       g.fields.forEach(f => {
-        defaultFields.push({
-          ...f,
-          id: 'f_' + Math.random().toString(36).substring(2, 9),
-        });
+        if (!seenNames.has(f.name)) {
+          seenNames.add(f.name);
+          initialFields.push({
+            ...f,
+            id: 'f_' + Math.random().toString(36).substring(2, 9),
+          });
+        }
       });
     });
-    return defaultFields;
+
+    if (activeDraft) {
+      const hasPrimaryIdentity = initialFields.some(
+        f => f.isIdentifier && f.identifierType === activeDraft.primaryIdentityKey
+      );
+      if (!hasPrimaryIdentity) {
+        const primaryIdentityTemplates: Record<NonNullable<typeof activeDraft>['primaryIdentityKey'], Omit<SchemaField, 'id'>> = {
+          email: {
+            name: 'personalEmail.address',
+            dataType: 'string',
+            description: 'Primary personal contact email address (RFC 5322)',
+            classification: 'Standard',
+            privacyLabels: ['I1', 'C1'],
+            isIdentifier: true,
+            identifierType: 'email',
+            isRequired: true,
+            isSensitive: false,
+          },
+          crmId: {
+            name: 'profileId',
+            dataType: 'string',
+            description: 'Global deterministic unified profile GUID (Primary CRM Key)',
+            classification: 'Standard',
+            privacyLabels: ['I1'],
+            isIdentifier: true,
+            identifierType: 'crmId',
+            isRequired: true,
+            isSensitive: false,
+          },
+          phone: {
+            name: 'mobilePhone.number',
+            dataType: 'string',
+            description: 'E.164 compliant cellular mobile telephone number',
+            classification: 'Standard',
+            privacyLabels: ['I1', 'C2'],
+            isIdentifier: true,
+            identifierType: 'phone',
+            isRequired: true,
+            isSensitive: false,
+          },
+          cookie: {
+            name: 'ecid',
+            dataType: 'string',
+            description: 'Experience Cloud ID first-party cookie token for pseudonymous web resolution',
+            classification: 'Standard',
+            privacyLabels: ['I2'],
+            isIdentifier: true,
+            identifierType: 'cookie',
+            isRequired: true,
+            isSensitive: false,
+          }
+        };
+        const chosenIdentity = primaryIdentityTemplates[activeDraft.primaryIdentityKey];
+        if (chosenIdentity && !seenNames.has(chosenIdentity.name)) {
+          initialFields.unshift({
+            ...chosenIdentity,
+            id: 'f_' + Math.random().toString(36).substring(2, 9),
+          });
+        }
+      }
+    }
+
+    return initialFields;
   });
 
   // Selection in Structure Canvas (null means root schema selected)
@@ -368,6 +464,7 @@ export const SchemaEditorPageView: React.FC<SchemaEditorPageViewProps> = ({ onBa
       addTerminalLog('success', 'SCHEMA-PUBLISH', `Updated XDM Schema [${resultSchema.name}] in real-time registry.`);
     } else {
       resultSchema = createSchema(schemaPayload);
+      setSchemaDraft(null);
     }
 
     setCreatedSchemaResult(resultSchema);

@@ -340,7 +340,7 @@ export const SchemaRegistryView: React.FC = () => {
                     <button
                       onClick={() => {
                         setEditingSchemaId(currentSchema.id);
-                        setActiveTab('create_schema');
+                        setActiveTab('schema_editor');
                       }}
                       className="px-2.5 py-1 bg-white hover:bg-[#F2F4F7] text-[#0D66D0] text-xs font-semibold rounded transition-colors flex items-center space-x-1.5 shadow-2xs cursor-pointer whitespace-nowrap"
                       title="Open in Dedicated Schema Editor"

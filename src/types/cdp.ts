@@ -56,6 +56,17 @@ export interface SchemaDefinition {
   status?: 'Enabled for Profile' | 'Draft' | 'Deprecated';
 }
 
+export interface SchemaDraftConfig {
+  name: string;
+  description: string;
+  category: 'Profile' | 'ExperienceEvent' | 'Consent' | 'Lookup' | 'B2BAccount';
+  version: string;
+  tenantNamespace: string;
+  isProfileEnabled: boolean;
+  primaryIdentityKey: 'email' | 'crmId' | 'phone' | 'cookie';
+  fieldGroupIds: string[];
+}
+
 export interface Dataset {
   id: string;
   name: string;

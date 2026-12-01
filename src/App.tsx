@@ -4,6 +4,7 @@ import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { DashboardView } from './components/dashboard/DashboardView';
 import { SchemaRegistryView } from './components/schemas/SchemaRegistryView';
+import { CreateSchemaPageView } from './components/schemas/CreateSchemaPageView';
 import { SchemaEditorPageView } from './components/schemas/SchemaEditorPageView';
 import { DataIngestionView } from './components/ingestion/DataIngestionView';
 import { IdentityGraphView } from './components/identities/IdentityGraphView';
@@ -88,7 +89,8 @@ const MainContent: React.FC = () => {
           {activeTab === 'hub_governance' && <AppDrawerPageView category="governance" />}
           {activeTab === 'hub_intelligence' && <AppDrawerPageView category="intelligence" />}
           {activeTab === 'schemas' && <SchemaRegistryView />}
-          {(activeTab === 'create_schema' || activeTab === 'schema_editor') && <SchemaEditorPageView />}
+          {activeTab === 'create_schema' && <CreateSchemaPageView />}
+          {activeTab === 'schema_editor' && <SchemaEditorPageView />}
           {activeTab === 'ingestion' && <DataIngestionView />}
           {activeTab === 'ecommerce_store' && <LiveEcommerceStorefrontView />}
           {activeTab === 'databricks_warehouse' && <DatabricksWarehouseView />}

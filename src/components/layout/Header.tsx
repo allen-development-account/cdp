@@ -6,7 +6,8 @@ import {
   CheckCircle2,
   Layers,
   Ghost,
-  FlaskConical
+  FlaskConical,
+  RotateCcw
 } from 'lucide-react';
 
 export const Header: React.FC = () => {
@@ -15,6 +16,7 @@ export const Header: React.FC = () => {
     toggleDemoMode,
     isGhostUser,
     toggleGhostUser,
+    resetToDefaults,
     terminalLogs
   } = useCDP();
 
@@ -58,6 +60,18 @@ export const Header: React.FC = () => {
 
       {/* Right: Controls & Profile */}
       <div className="flex items-center space-x-2 shrink-0">
+        {/* Reset Action */}
+        <button
+          id="header-btn-reset"
+          onClick={resetToDefaults}
+          className="h-8 px-2.5 rounded-lg flex items-center space-x-1.5 backdrop-blur-md transition-all cursor-pointer relative text-[11px] font-semibold whitespace-nowrap shrink-0 bg-white/5 hover:bg-white/12 text-[#A0A0A0] hover:text-white border border-white/10 hover:border-white/20"
+          title={isDemoMode ? 'Reset demo data to initial state' : 'Reset workspace to clean fresh state'}
+          aria-label="Reset"
+        >
+          <RotateCcw className="w-3.5 h-3.5 shrink-0 text-[#38BDF8]" />
+          <span>Reset</span>
+        </button>
+
         {/* Ghost User Mode Toggle (Clean Private Session - Never shows demo content) */}
         <button
           id="header-btn-ghost-user"
@@ -139,7 +153,7 @@ export const Header: React.FC = () => {
 
         {/* User Profile Avatar (Spectrum circle avatar) */}
         <div className="w-7 h-7 rounded-full bg-[#383838] border border-[#505050] flex items-center justify-center font-bold text-xs text-white" title="Realtime CDP Admin">
-          RC
+          A
         </div>
       </div>
     </header>

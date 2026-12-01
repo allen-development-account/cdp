@@ -594,9 +594,6 @@ Chat session cleared. You can paste a new screenshot with **Ctrl+V** (or **⌘+V
                   {/* Brand & Copilot Tag */}
                   <div className="flex items-center justify-center space-x-2">
                     <span className="text-xs font-bold text-[#1473E6]">Realtime CDP AI Support</span>
-                    <span className="text-[10px] bg-[#EBF3FC] text-[#0D66D0] px-2 py-0.5 rounded-md font-mono border border-[#BFDBFE]">
-                      {messages[0].model || 'realtime-cdp-copilot'}
-                    </span>
                   </div>
 
                   {/* Centered Welcome Copy */}
