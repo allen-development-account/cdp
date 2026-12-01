@@ -381,8 +381,8 @@ export const WhyChooseExcelR8View: React.FC = () => {
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#9BC4FF] mb-2.5">
               Simple by Design
             </p>
-            <h1 className="text-3xl sm:text-4xl font-bold text-white tracking-tight leading-tight">
-              Why Choose Realtime CDP Over Adobe CDP?
+            <h1 className="text-lg sm:text-2xl lg:text-3xl font-bold text-white tracking-tight leading-tight whitespace-nowrap">
+              Why choose this CDP over Adobe CDP?
             </h1>
             <p className="mt-4 text-base sm:text-lg text-[#DCE8FA] leading-relaxed">
               Customer data platforms should feel clear and approachable—not overwhelming. Realtime CDP brings everything into a calmer, cleaner workspace so anyone on your team can get started without heavy training.
