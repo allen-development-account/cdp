@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   Database,
   History,
-  Layers,
   Loader2,
   RefreshCw,
   RotateCcw,
@@ -146,10 +145,10 @@ export function evaluateHistoricFeasibility(params: {
 
   const diagnosisSummary =
     verdict === 'feasible'
-      ? `Target (${targetVolume.toLocaleString()}) sits at ${utilizationPct}% of your historic ${durationDays}-day capacity (${maxFeasibleCapacity.toLocaleString()}) — comfortably backed by past PACT delivery.`
+      ? `Your target of ${targetVolume.toLocaleString()} ${outcomeType === 'Reach Guarantee' ? 'profiles' : 'outcomes'} uses ${utilizationPct}% of your historic ${durationDays}-day capacity (${maxFeasibleCapacity.toLocaleString()}) — leaving a healthy delivery buffer.`
       : verdict === 'tight'
-      ? `Target (${targetVolume.toLocaleString()}) reaches ${utilizationPct}% of historic capacity (${maxFeasibleCapacity.toLocaleString()}). Feasible, though pacing leaves a slim margin for signal latency.`
-      : `Target (${targetVolume.toLocaleString()}) exceeds historic ${durationDays}-day capacity (${maxFeasibleCapacity.toLocaleString()}) by ${(targetVolume - maxFeasibleCapacity).toLocaleString()} units based on ${matchPreviewCount.toLocaleString()} eligible profiles.`;
+      ? `Your target of ${targetVolume.toLocaleString()} uses ${utilizationPct}% of historic capacity (${maxFeasibleCapacity.toLocaleString()}). Achievable, though pacing leaves a slim margin for signal delays.`
+      : `Your target of ${targetVolume.toLocaleString()} exceeds historic ${durationDays}-day capacity (${maxFeasibleCapacity.toLocaleString()}) by ${(targetVolume - maxFeasibleCapacity).toLocaleString()} units based on ${matchPreviewCount.toLocaleString()} eligible profiles.`;
 
   return {
     verdict,
@@ -182,33 +181,6 @@ interface PactFeasibilityVerifierProps {
   onExtendDuration: (newDuration: 60) => void;
 }
 
-const CHECK_STAGES = [
-  {
-    id: 0,
-    label: 'Historic Baseline',
-    detail: 'Scanning past PACT outcomes & supplier logs',
-    icon: History,
-  },
-  {
-    id: 1,
-    label: 'Pool & Match Depth',
-    detail: 'Validating consent-safe profile ceiling',
-    icon: Database,
-  },
-  {
-    id: 2,
-    label: 'Velocity Curve',
-    detail: 'Simulating daily delivery pacing curve',
-    icon: TrendingUp,
-  },
-  {
-    id: 3,
-    label: 'Escrow Ruling',
-    detail: 'Computing make-good reserve confidence',
-    icon: ShieldCheck,
-  },
-];
-
 export const PactFeasibilityVerifier: React.FC<PactFeasibilityVerifierProps> = ({
   phase,
   analysis,
@@ -232,32 +204,31 @@ export const PactFeasibilityVerifier: React.FC<PactFeasibilityVerifierProps> = (
     }
 
     setActiveStageIdx(0);
-    setProgressPct(8);
+    setProgressPct(6);
 
-    // Smooth numeric progress tick over ~2.6s
     const start = performance.now();
-    const durationMs = 2600;
+    const durationMs = 2800;
     let rafId = 0;
+    let timeoutId = 0;
 
     const tick = (now: number) => {
       const elapsed = now - start;
       const ratio = Math.min(1, elapsed / durationMs);
-      // Ease out cubic
       const eased = 1 - Math.pow(1 - ratio, 3);
       const pct = Math.min(100, Math.round(eased * 100));
       setProgressPct(pct);
 
-      if (ratio < 0.28) setActiveStageIdx(0);
-      else if (ratio < 0.56) setActiveStageIdx(1);
-      else if (ratio < 0.84) setActiveStageIdx(2);
+      if (ratio < 0.25) setActiveStageIdx(0);
+      else if (ratio < 0.52) setActiveStageIdx(1);
+      else if (ratio < 0.78) setActiveStageIdx(2);
       else setActiveStageIdx(3);
 
       if (ratio < 1) {
         rafId = window.requestAnimationFrame(tick);
       } else {
-        window.setTimeout(() => {
+        timeoutId = window.setTimeout(() => {
           onCompleteCheck();
-        }, 220);
+        }, 280);
       }
     };
 
@@ -265,198 +236,332 @@ export const PactFeasibilityVerifier: React.FC<PactFeasibilityVerifierProps> = (
 
     return () => {
       window.cancelAnimationFrame(rafId);
+      if (timeoutId) window.clearTimeout(timeoutId);
     };
   }, [phase, onCompleteCheck]);
 
-  // SVG Ring math (radius = 38, circumference ≈ 238.76)
-  const ringRadius = 38;
+  // SVG Ring math (radius = 42)
+  const ringRadius = 42;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringOffset = ringCircumference * (1 - progressPct / 100);
 
-  // Rolling counters during animation
-  const animatedScannedRuns = Math.max(
-    1,
-    Math.round(((Math.max(3, historicCount) * 48) * progressPct) / 100)
-  );
+  // Rolling counters
+  const totalCohorts = Math.max(3, historicCount) * 48;
+  const animatedScannedRuns = Math.max(1, Math.round((totalCohorts * progressPct) / 100));
   const animatedProfilesTested = Math.round((matchPreviewCount * progressPct) / 100);
-  const curveDrawOffset = Math.round(280 * (1 - progressPct / 100));
 
-  // ================= FANCY ANIMATED TRANSACTION STAGE =================
+  // SVG Pacing Curve path geometry (viewBox 0 0 360 116)
+  // Left Y-axis labels sit in x: 0..44; plot spans x: 52..346
+  const plotLeft = 52;
+  const plotRight = 346;
+  const plotMidX = Math.round((plotLeft + plotRight) / 2);
+  const targetLineY = 26;
+  const isProjectedShortfall = analysis.verdict === 'infeasible';
+  const curveEndY = isProjectedShortfall ? 48 : 22;
+  const curvePath = `M ${plotLeft} 86 C 128 74, 224 ${isProjectedShortfall ? 58 : 42}, ${plotRight} ${curveEndY}`;
+  const bandPath = `M ${plotLeft} 82 C 128 68, 224 ${isProjectedShortfall ? 50 : 34}, ${plotRight} ${
+    curveEndY - 8
+  } L ${plotRight} ${curveEndY + 14} C 224 ${isProjectedShortfall ? 68 : 54}, 128 80, ${plotLeft} 90 Z`;
+
+  // Approximate animated endpoint along curve for glowing marker
+  const t = progressPct / 100;
+  const markerX = Math.round(plotLeft + (plotRight - plotLeft) * t);
+  const markerY = Math.round(
+    86 * Math.pow(1 - t, 2) +
+      2 * (1 - t) * t * (isProjectedShortfall ? 62 : 46) +
+      curveEndY * Math.pow(t, 2)
+  );
+  const pathLength = 320;
+  const curveDrawOffset = Math.round(pathLength * (1 - t));
+
+  const stages = [
+    {
+      id: 0,
+      label: 'Historic Baseline',
+      finding: `${Math.max(3, historicCount)} past PACTs matched`,
+      icon: History,
+    },
+    {
+      id: 1,
+      label: 'Audience Pool',
+      finding: `${matchPreviewCount.toLocaleString()} verified profiles`,
+      icon: Database,
+    },
+    {
+      id: 2,
+      label: 'Pacing Simulation',
+      finding: `${durationDays}-day velocity modeled`,
+      icon: TrendingUp,
+    },
+    {
+      id: 3,
+      label: 'Escrow Ruling',
+      finding:
+        analysis.verdict === 'infeasible' ? 'Gap detected' : 'Make-good buffer verified',
+      icon: ShieldCheck,
+    },
+  ];
+
+  // ================= GRAND ANIMATED VERIFICATION STAGE =================
   if (phase === 'checking' || phase === 'idle') {
+    const midDay = Math.round(durationDays / 2);
+    const halfTarget = Math.round(targetVolume / 2);
+
     return (
       <div aria-live="polite" className="space-y-4">
-        {/* Fancy Orbital & Pacing Simulation Stage */}
-        <div className="rounded-2xl bg-gradient-to-br from-[#07162C] via-[#0B2C5C] to-[#1473E6] text-white p-5 sm:p-6 shadow-sm overflow-hidden relative">
-          {/* Subtle CSS Grid Lines */}
+        <div className="rounded-2xl bg-gradient-to-br from-[#06152B] via-[#0B2954] to-[#1259B8] text-white p-5 sm:p-6 shadow-md overflow-hidden relative border border-[#1E3A8A]/40">
+          {/* Subtle architectural grid */}
           <div
             aria-hidden="true"
-            className="absolute inset-0 opacity-15 pointer-events-none"
+            className="absolute inset-0 opacity-12 pointer-events-none"
             style={{
               backgroundImage:
-                'linear-gradient(to right, rgba(255,255,255,0.18) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.18) 1px, transparent 1px)',
-              backgroundSize: '28px 28px',
+                'linear-gradient(to right, rgba(148,163,184,0.22) 1px, transparent 1px), linear-gradient(to bottom, rgba(148,163,184,0.22) 1px, transparent 1px)',
+              backgroundSize: '32px 32px',
             }}
           />
 
-          <div className="relative z-10 grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
-            {/* Left: Animated Orbital Gauge */}
-            <div className="md:col-span-5 flex items-center gap-4">
-              <div className="relative w-28 h-28 shrink-0 flex items-center justify-center">
-                {/* Outer Rotating Dashed Orbit */}
-                <svg
-                  viewBox="0 0 100 100"
-                  className="w-full h-full absolute inset-0 animate-[spin_10s_linear_infinite] motion-reduce:animate-none"
-                >
-                  <circle
-                    cx="50"
-                    cy="50"
-                    r="46"
-                    fill="none"
-                    stroke="rgba(125, 211, 252, 0.35)"
-                    strokeWidth="1.5"
-                    strokeDasharray="6 6"
-                  />
-                </svg>
-
-                {/* Inner Counter-Rotating Radar Arc */}
-                <svg
-                  viewBox="0 0 100 100"
-                  className="w-full h-full absolute inset-0 animate-[spin_6s_linear_infinite_reverse] motion-reduce:animate-none"
-                >
-                  <circle
-                    cx="50"
-                    cy="50"
-                    r="31"
-                    fill="none"
-                    stroke="rgba(186, 230, 253, 0.3)"
-                    strokeWidth="1.5"
-                    strokeDasharray="18 14"
-                  />
-                </svg>
-
-                {/* Progress Ring */}
-                <svg viewBox="0 0 100 100" className="w-full h-full -rotate-90">
-                  <circle
-                    cx="50"
-                    cy="50"
-                    r={ringRadius}
-                    fill="none"
-                    stroke="rgba(255,255,255,0.12)"
-                    strokeWidth="5"
-                  />
-                  <circle
-                    cx="50"
-                    cy="50"
-                    r={ringRadius}
-                    fill="none"
-                    stroke="#38BDF8"
-                    strokeWidth="5"
-                    strokeLinecap="round"
-                    strokeDasharray={ringCircumference}
-                    strokeDashoffset={ringOffset}
-                    className="transition-[stroke-dashoffset] duration-150 ease-out motion-reduce:transition-none"
-                  />
-                </svg>
-
-                {/* Center Percentage */}
-                <div className="absolute inset-0 flex flex-col items-center justify-center">
-                  <span className="text-xl font-extrabold tracking-tight tabular-nums text-white">
-                    {progressPct}%
-                  </span>
-                  <span className="text-[9px] font-semibold uppercase tracking-wider text-sky-200">
-                    Verifying
-                  </span>
+          <div className="relative z-10 space-y-5">
+            {/* Full-Width Uncluttered Header Row (No Truncation!) */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-white/15">
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-2 text-xs font-semibold text-sky-300">
+                  {progressPct < 100 ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none" />
+                  ) : (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
+                  )}
+                  <span>Historic Feasibility Verification Engine</span>
+                </div>
+                <div className="text-base sm:text-lg font-bold text-white leading-snug">
+                  Testing {targetVolume.toLocaleString()} {unitLabel} over {durationDays} days
+                </div>
+                <div className="text-xs text-blue-100/90">
+                  Audience: <strong className="text-white">{selectedPackName}</strong>
                 </div>
               </div>
 
-              <div className="space-y-1.5 min-w-0">
-                <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-sky-200">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none" />
-                  <span>Historic Verification Engine</span>
-                </div>
-                <div className="text-base font-bold text-white leading-snug">
-                  Testing {targetVolume.toLocaleString()} {unitLabel}
-                </div>
-                <div className="text-xs text-blue-100 truncate">
-                  {selectedPackName} · {durationDays}-day horizon
+              <div className="sm:text-right shrink-0">
+                <div className="text-xs text-sky-200 font-medium">Verification Progress</div>
+                <div className="text-2xl font-extrabold text-white tabular-nums">
+                  {progressPct}%
                 </div>
               </div>
             </div>
 
-            {/* Right: Live Drawing Historic Pacing Simulation SVG + Rolling Telemetry */}
-            <div className="md:col-span-7 rounded-xl bg-white/10 border border-white/15 backdrop-blur-xs p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between text-[11px] text-sky-100">
-                <span className="font-semibold">Simulated {durationDays}-Day Pacing Curve</span>
-                <span className="tabular-nums text-sky-200">
-                  Target: {targetVolume.toLocaleString()}
-                </span>
+            {/* Balanced Visual Split: Left Orbital Dial + Metrics | Right Annotated Pacing Chart */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+              {/* Left: Grand Orbital Dial + Clear Readable Counters */}
+              <div className="lg:col-span-4 flex flex-row lg:flex-col items-center gap-5 bg-white/5 border border-white/10 rounded-xl p-4">
+                <div className="relative w-28 h-28 shrink-0 flex items-center justify-center">
+                  {/* Outer Orbital Ring */}
+                  <svg
+                    viewBox="0 0 100 100"
+                    className="w-full h-full absolute inset-0 animate-[spin_12s_linear_infinite] motion-reduce:animate-none"
+                  >
+                    <circle
+                      cx="50"
+                      cy="50"
+                      r="48"
+                      fill="none"
+                      stroke="rgba(125, 211, 252, 0.3)"
+                      strokeWidth="1.2"
+                      strokeDasharray="5 5"
+                    />
+                  </svg>
+
+                  {/* Inner Counter-Rotating Arc */}
+                  <svg
+                    viewBox="0 0 100 100"
+                    className="w-full h-full absolute inset-0 animate-[spin_7s_linear_infinite_reverse] motion-reduce:animate-none"
+                  >
+                    <circle
+                      cx="50"
+                      cy="50"
+                      r="33"
+                      fill="none"
+                      stroke="rgba(186, 230, 253, 0.25)"
+                      strokeWidth="1.5"
+                      strokeDasharray="16 12"
+                    />
+                  </svg>
+
+                  {/* Progress Track */}
+                  <svg viewBox="0 0 100 100" className="w-full h-full -rotate-90">
+                    <circle
+                      cx="50"
+                      cy="50"
+                      r={ringRadius}
+                      fill="none"
+                      stroke="rgba(255,255,255,0.12)"
+                      strokeWidth="5.5"
+                    />
+                    <circle
+                      cx="50"
+                      cy="50"
+                      r={ringRadius}
+                      fill="none"
+                      stroke={progressPct === 100 ? '#34D399' : '#38BDF8'}
+                      strokeWidth="5.5"
+                      strokeLinecap="round"
+                      strokeDasharray={ringCircumference}
+                      strokeDashoffset={ringOffset}
+                      className="transition-[stroke-dashoffset] duration-150 ease-out motion-reduce:transition-none"
+                    />
+                  </svg>
+
+                  <div className="absolute inset-0 flex flex-col items-center justify-center">
+                    <span className="text-xl font-extrabold tabular-nums text-white">
+                      {progressPct}%
+                    </span>
+                    <span className="text-[10px] font-semibold text-sky-200">
+                      {progressPct < 100 ? 'Scanning' : 'Complete'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Readable Live Counters */}
+                <div className="w-full grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5 text-left">
+                  <div className="rounded-lg bg-white/8 px-3 py-2 border border-white/10">
+                    <div className="text-[11px] text-sky-200">Historic Cohorts</div>
+                    <div className="text-sm font-bold text-white tabular-nums">
+                      {animatedScannedRuns} / {totalCohorts} analyzed
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-white/8 px-3 py-2 border border-white/10">
+                    <div className="text-[11px] text-sky-200">Eligible Profiles Audited</div>
+                    <div className="text-sm font-bold text-white tabular-nums">
+                      {animatedProfilesTested.toLocaleString()}
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              {/* Animated SVG Chart */}
-              <svg viewBox="0 0 260 64" className="w-full h-16 overflow-visible">
-                {/* Target Threshold Line */}
-                <line
-                  x1="0"
-                  y1="16"
-                  x2="260"
-                  y2="16"
-                  stroke="rgba(125, 211, 252, 0.45)"
-                  strokeWidth="1.2"
-                  strokeDasharray="4 4"
-                />
-                {/* Historic Confidence Corridor */}
-                <path
-                  d="M0 58 C 60 50, 120 34, 260 12 L 260 28 C 130 42, 70 54, 0 60 Z"
-                  fill="rgba(56, 189, 248, 0.16)"
-                />
-                {/* Animated Pacing Curve */}
-                <path
-                  d="M0 58 C 55 51, 115 36, 175 24 C 210 18, 235 16, 260 14"
-                  fill="none"
-                  stroke="#38BDF8"
-                  strokeWidth="2.5"
-                  strokeLinecap="round"
-                  strokeDasharray="280"
-                  strokeDashoffset={curveDrawOffset}
-                  className="transition-[stroke-dashoffset] duration-150 ease-out motion-reduce:transition-none"
-                />
-              </svg>
+              {/* Right: Annotated Realistic Pacing Simulation Chart */}
+              <div className="lg:col-span-8 rounded-xl bg-white/8 border border-white/15 p-4 sm:p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-white">
+                    Simulated {durationDays}-Day Delivery Curve
+                  </span>
+                  <div className="flex items-center gap-4 text-[11px] text-sky-100">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-3 h-0.5 bg-[#38BDF8] inline-block" />
+                      Projected Pace
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-3 border-t border-dashed border-amber-300 inline-block" />
+                      Target ({targetVolume.toLocaleString()})
+                    </span>
+                  </div>
+                </div>
 
-              {/* Rolling Counters */}
-              <div className="grid grid-cols-3 gap-2 pt-1 border-t border-white/15 text-[11px]">
-                <div>
-                  <div className="text-sky-200/80">Historic Runs</div>
-                  <div className="font-bold text-white tabular-nums">
-                    {animatedScannedRuns} cohorts
-                  </div>
-                </div>
-                <div>
-                  <div className="text-sky-200/80">Profiles Scanned</div>
-                  <div className="font-bold text-white tabular-nums">
-                    {animatedProfilesTested.toLocaleString()}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-sky-200/80">Active Check</div>
-                  <div className="font-bold text-sky-200 truncate">
-                    {CHECK_STAGES[activeStageIdx]?.label}
-                  </div>
-                </div>
+                <svg viewBox="0 0 360 116" className="w-full h-32 overflow-visible">
+                  {/* Horizontal Grid + Right-aligned Y-axis labels */}
+                  <text
+                    x={plotLeft - 8}
+                    y={targetLineY + 3}
+                    fill="rgba(253, 230, 138, 0.95)"
+                    fontSize="9"
+                    fontWeight="600"
+                    textAnchor="end"
+                  >
+                    {targetVolume.toLocaleString()}
+                  </text>
+                  <line
+                    x1={plotLeft}
+                    y1={targetLineY}
+                    x2={plotRight}
+                    y2={targetLineY}
+                    stroke="rgba(252, 211, 77, 0.7)"
+                    strokeWidth="1.2"
+                    strokeDasharray="4 4"
+                  />
+
+                  <text
+                    x={plotLeft - 8}
+                    y="59"
+                    fill="rgba(186, 230, 253, 0.7)"
+                    fontSize="9"
+                    textAnchor="end"
+                  >
+                    {halfTarget.toLocaleString()}
+                  </text>
+                  <line
+                    x1={plotLeft}
+                    y1="56"
+                    x2={plotRight}
+                    y2="56"
+                    stroke="rgba(255, 255, 255, 0.12)"
+                    strokeWidth="1"
+                  />
+
+                  <text
+                    x={plotLeft - 8}
+                    y="91"
+                    fill="rgba(186, 230, 253, 0.7)"
+                    fontSize="9"
+                    textAnchor="end"
+                  >
+                    0
+                  </text>
+                  <line
+                    x1={plotLeft}
+                    y1="88"
+                    x2={plotRight}
+                    y2="88"
+                    stroke="rgba(255, 255, 255, 0.2)"
+                    strokeWidth="1"
+                  />
+
+                  {/* Historic Confidence Band */}
+                  <path d={bandPath} fill="rgba(56, 189, 248, 0.18)" />
+
+                  {/* Animated Curve */}
+                  <path
+                    d={curvePath}
+                    fill="none"
+                    stroke="#38BDF8"
+                    strokeWidth="2.8"
+                    strokeLinecap="round"
+                    strokeDasharray={pathLength}
+                    strokeDashoffset={curveDrawOffset}
+                    className="transition-[stroke-dashoffset] duration-150 ease-out motion-reduce:transition-none"
+                  />
+
+                  {/* Moving Live Endpoint */}
+                  {progressPct > 2 && (
+                    <g>
+                      <circle cx={markerX} cy={markerY} r="7" fill="rgba(56, 189, 248, 0.28)" />
+                      <circle cx={markerX} cy={markerY} r="3.5" fill="#FFFFFF" stroke="#38BDF8" strokeWidth="2" />
+                    </g>
+                  )}
+
+                  {/* X-axis day labels */}
+                  <text x={plotLeft} y="106" fill="rgba(186, 230, 253, 0.8)" fontSize="9">
+                    Day 1
+                  </text>
+                  <text x={plotMidX} y="106" fill="rgba(186, 230, 253, 0.8)" fontSize="9" textAnchor="middle">
+                    Day {midDay}
+                  </text>
+                  <text x={plotRight} y="106" fill="rgba(186, 230, 253, 0.8)" fontSize="9" textAnchor="end">
+                    Day {durationDays}
+                  </text>
+                </svg>
               </div>
             </div>
           </div>
         </div>
 
-        {/* 4 Sequential Animated Verification Pipeline Steps */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-          {CHECK_STAGES.map((st, idx) => {
+        {/* Clean 4-Step Live Verification Timeline */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {stages.map((st, idx) => {
             const Icon = st.icon;
-            const isDone = idx < activeStageIdx;
-            const isCurrent = idx === activeStageIdx;
+            const isDone = idx < activeStageIdx || progressPct === 100;
+            const isCurrent = idx === activeStageIdx && progressPct < 100;
             return (
               <div
                 key={st.id}
-                className={`rounded-xl border p-3 transition-all duration-300 ${
+                className={`rounded-xl border px-3.5 py-3 transition-all duration-300 ${
                   isDone
                     ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
                     : isCurrent
@@ -464,17 +569,19 @@ export const PactFeasibilityVerifier: React.FC<PactFeasibilityVerifierProps> = (
                     : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#94A3B8]'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <span className="text-[11px] font-bold">{st.label}</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold">{st.label}</span>
                   {isDone ? (
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                   ) : isCurrent ? (
                     <Loader2 className="w-4 h-4 text-[#1473E6] animate-spin motion-reduce:animate-none shrink-0" />
                   ) : (
-                    <Icon className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" />
+                    <Icon className="w-4 h-4 text-[#94A3B8] shrink-0" />
                   )}
                 </div>
-                <p className="text-[11px] leading-snug opacity-85">{st.detail}</p>
+                <div className="text-xs mt-1 font-medium opacity-90">
+                  {isDone ? st.finding : isCurrent ? 'Running check...' : 'Queued'}
+                </div>
               </div>
             );
           })}
@@ -483,48 +590,55 @@ export const PactFeasibilityVerifier: React.FC<PactFeasibilityVerifierProps> = (
     );
   }
 
-  // ================= VERDICT STAGE (FEASIBLE / TIGHT / INFEASIBLE) =================
+  // ================= GRAND READABLE VERDICT SCREEN =================
   const isFeasible = analysis.verdict === 'feasible';
   const isTight = analysis.verdict === 'tight';
   const isInfeasible = analysis.verdict === 'infeasible';
 
-  const containerStyle = isFeasible
-    ? 'border-emerald-200 bg-emerald-50/50'
+  const cardBorderStyle = isFeasible
+    ? 'border-[#C7DED5]'
     : isTight
-    ? 'border-amber-200 bg-amber-50/60'
-    : 'border-rose-200 bg-rose-50/60';
+    ? 'border-[#E2D6C3]'
+    : 'border-[#E2CDD2]';
 
-  const barRatio = Math.min(
-    100,
-    Math.round((targetVolume / Math.max(1, analysis.maxFeasibleCapacity)) * 100)
-  );
+  const headerGradientStyle = isFeasible
+    ? 'bg-gradient-to-r from-[#07271D] via-[#0E4332] to-[#156149]'
+    : isTight
+    ? 'bg-gradient-to-r from-[#2E1B07] via-[#4D2E0C] to-[#714514]'
+    : 'bg-gradient-to-r from-[#310E16] via-[#531724] to-[#7A2334]';
+
+  const maxScale = Math.max(targetVolume, analysis.maxFeasibleCapacity, 1);
+  const targetPctWidth = Math.min(100, Math.round((targetVolume / maxScale) * 100));
+  const capacityPctWidth = Math.min(100, Math.round((analysis.maxFeasibleCapacity / maxScale) * 100));
 
   return (
     <div className="space-y-4">
-      <div className={`rounded-2xl border p-5 space-y-4 ${containerStyle}`}>
-        {/* Verdict Header + Replay Animation Button */}
-        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <div className="mt-0.5 shrink-0">
-              {isFeasible && <CheckCircle2 className="w-6 h-6 text-emerald-600" />}
-              {isTight && <AlertTriangle className="w-6 h-6 text-amber-600" />}
-              {isInfeasible && <ShieldAlert className="w-6 h-6 text-rose-600" />}
+      <div className={`rounded-2xl border bg-[#FAFBFD] overflow-hidden shadow-2xs ${cardBorderStyle}`}>
+        {/* Verdict Top Banner — Muted Dark Gradient */}
+        <div
+          className={`px-5 sm:px-6 py-5 text-white flex flex-col sm:flex-row sm:items-start justify-between gap-3 ${headerGradientStyle}`}
+        >
+          <div className="flex items-start gap-3.5">
+            <div
+              className={`w-10 h-10 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0 ${
+                isFeasible
+                  ? 'text-emerald-200'
+                  : isTight
+                  ? 'text-amber-200'
+                  : 'text-rose-200'
+              }`}
+            >
+              {isFeasible && <CheckCircle2 className="w-6 h-6" />}
+              {isTight && <AlertTriangle className="w-6 h-6" />}
+              {isInfeasible && <ShieldAlert className="w-6 h-6" />}
             </div>
             <div>
-              <div
-                className={`text-base font-bold ${
-                  isFeasible
-                    ? 'text-emerald-950'
-                    : isTight
-                    ? 'text-amber-950'
-                    : 'text-rose-950'
-                }`}
-              >
+              <div className="text-base sm:text-lg font-bold text-white">
                 {isFeasible && 'Feasible — Guaranteed Outcome Backed by Historic Data'}
                 {isTight && 'Feasible with Tight Margin — Near Historic Ceiling'}
                 {isInfeasible && 'Not Feasible Under Current Target & Duration'}
               </div>
-              <p className="text-xs text-[#334155] mt-1 leading-relaxed">
+              <p className="text-sm text-white/85 mt-1 leading-relaxed">
                 {analysis.diagnosisSummary}
               </p>
             </div>
@@ -534,43 +648,82 @@ export const PactFeasibilityVerifier: React.FC<PactFeasibilityVerifierProps> = (
             type="button"
             id="pact-replay-feasibility-btn"
             onClick={onRunCheck}
-            className="px-3 py-1.5 rounded-lg bg-white border border-[#CBD5E1] text-xs font-semibold text-[#334155] hover:bg-slate-50 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 self-start"
+            className="px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 self-start transition-colors"
           >
-            <RotateCcw className="w-3.5 h-3.5 text-[#1473E6]" />
-            <span>Replay Scan Animation</span>
+            <RotateCcw className="w-3.5 h-3.5 text-white/90" />
+            <span>Replay Scan</span>
           </button>
         </div>
 
-        {/* Quantitative Historic Evidence Strip */}
+        <div className="p-5 sm:p-6 space-y-4">
+
+        {/* Clean 2-Bar Visual Comparison: Your Guarantee Target vs Historic Capacity */}
+        <div className="rounded-xl bg-white border border-[#E2E8F0] p-4 space-y-3">
+          <div className="text-xs font-bold text-[#0A2540]">
+            Target vs. Historic {durationDays}-Day Capacity Comparison
+          </div>
+
+          <div className="space-y-2.5">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-[#334155]">Your Requested Target</span>
+                <span className="font-bold text-[#1E2229] tabular-nums">
+                  {targetVolume.toLocaleString()} {unitLabel}
+                </span>
+              </div>
+              <div className="h-2.5 w-full rounded-full bg-[#F1F5F9] overflow-hidden">
+                <div
+                  className={`h-full rounded-full ${
+                    isInfeasible ? 'bg-rose-500' : isTight ? 'bg-amber-500' : 'bg-[#1473E6]'
+                  }`}
+                  style={{ width: `${targetPctWidth}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-[#334155]">Historic Feasible Ceiling</span>
+                <span className="font-bold text-emerald-700 tabular-nums">
+                  {analysis.maxFeasibleCapacity.toLocaleString()} {unitLabel}
+                </span>
+              </div>
+              <div className="h-2.5 w-full rounded-full bg-[#F1F5F9] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-emerald-500"
+                  style={{ width: `${capacityPctWidth}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Historic Proof Strip */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
           <div className="rounded-xl bg-white border border-[#E2E8F0] p-3.5">
-            <div className="text-[11px] text-[#64748B]">Requested Guarantee</div>
-            <div className="text-lg font-extrabold text-[#1E2229] tabular-nums mt-0.5">
-              {targetVolume.toLocaleString()}
-            </div>
-            <div className="text-[11px] text-[#64748B] capitalize">
-              {unitLabel} · {durationDays} days
-            </div>
-          </div>
-
-          <div className="rounded-xl bg-white border border-[#E2E8F0] p-3.5">
-            <div className="text-[11px] text-[#64748B]">Historic Feasible Ceiling</div>
+            <div className="text-[#64748B]">Capacity Load</div>
             <div
               className={`text-lg font-extrabold tabular-nums mt-0.5 ${
-                isInfeasible ? 'text-rose-700' : 'text-emerald-700'
+                isInfeasible ? 'text-rose-700' : isTight ? 'text-amber-700' : 'text-emerald-700'
               }`}
             >
-              {analysis.maxFeasibleCapacity.toLocaleString()}
+              {analysis.utilizationPct}%
             </div>
-            <div className="text-[11px] text-[#64748B] tabular-nums">
-              From ~{matchPreviewCount.toLocaleString()} eligible profiles
-            </div>
+            <div className="text-[11px] text-[#64748B]">Of verified pool limit</div>
           </div>
 
           <div className="rounded-xl bg-white border border-[#E2E8F0] p-3.5">
-            <div className="text-[11px] text-[#64748B]">Historic Reference PACT</div>
+            <div className="text-[#64748B]">Expected Delivery Range</div>
+            <div className="text-lg font-extrabold text-[#1E2229] tabular-nums mt-0.5">
+              {analysis.projectedLow.toLocaleString()}–{analysis.projectedHigh.toLocaleString()}
+            </div>
+            <div className="text-[11px] text-[#64748B] capitalize">{unitLabel}</div>
+          </div>
+
+          <div className="rounded-xl bg-white border border-[#E2E8F0] p-3.5">
+            <div className="text-[#64748B]">Historic Reference</div>
             <div
-              className="text-xs font-bold text-[#1E2229] mt-1 truncate"
+              className="text-sm font-bold text-[#1E2229] mt-0.5 truncate"
               title={analysis.historicRefCampaignName}
             >
               {analysis.historicRefCampaignName}
@@ -581,39 +734,13 @@ export const PactFeasibilityVerifier: React.FC<PactFeasibilityVerifierProps> = (
           </div>
         </div>
 
-        {/* Visual Load Gauge */}
-        <div className="rounded-xl bg-white border border-[#E2E8F0] p-3.5 space-y-2">
-          <div className="flex items-center justify-between text-xs font-semibold text-[#334155] tabular-nums">
-            <span>Target vs. Historic Capacity Load</span>
-            <span
-              className={
-                isInfeasible
-                  ? 'text-rose-700 font-bold'
-                  : isTight
-                  ? 'text-amber-700 font-bold'
-                  : 'text-emerald-700 font-bold'
-              }
-            >
-              {analysis.utilizationPct}% of historic ceiling
-            </span>
-          </div>
-          <div className="h-2.5 w-full rounded-full bg-[#EFF3F8] overflow-hidden">
-            <div
-              className={`h-full rounded-full transition-all duration-500 ${
-                isInfeasible ? 'bg-rose-500' : isTight ? 'bg-amber-500' : 'bg-emerald-500'
-              }`}
-              style={{ width: `${barRatio}%` }}
-            />
-          </div>
-        </div>
-
-        {/* Actionable 1-Click Fixes if Infeasible or Tight */}
+        {/* Actionable 1-Click Remedies when Infeasible or Tight */}
         {(isInfeasible || isTight) && (
-          <div className="pt-2 border-t border-black/10 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="pt-3 border-t border-black/10 flex flex-wrap items-center justify-between gap-2.5">
             <span className="text-xs font-semibold text-[#1E2229]">
               {isInfeasible
-                ? 'Resolve the historic gap below to proceed to platform selection:'
-                : 'Optional: add extra pacing buffer before platform selection:'}
+                ? 'Resolve the gap to continue to platform selection:'
+                : 'Optional: give your campaign extra buffer before launching:'}
             </span>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -639,19 +766,7 @@ export const PactFeasibilityVerifier: React.FC<PactFeasibilityVerifierProps> = (
             </div>
           </div>
         )}
-      </div>
-
-      {/* 4 Completed Checkpoints Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        {CHECK_STAGES.map((st) => (
-          <div
-            key={st.id}
-            className="rounded-lg bg-[#FAFBFD] border border-[#E2E8F0] px-3 py-2 flex items-center gap-2 text-xs text-[#334155]"
-          >
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-            <span className="font-semibold truncate">{st.label}</span>
-          </div>
-        ))}
+        </div>
       </div>
     </div>
   );

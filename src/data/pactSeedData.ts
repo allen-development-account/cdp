@@ -129,6 +129,34 @@ export const INITIAL_PACT_PACKS: PactAudiencePack[] = [
     privacyStatus: 'Consent Verified · Privacy-Safe',
     createdAt: '2026-11-26',
   },
+  {
+    id: 'pack_travel_dining',
+    name: 'Frequent Travelers & Dining Rewards Members',
+    category: 'Travel & Dining',
+    description:
+      'Cardholders and loyalty travelers booking weekend getaways, hotels, and dining experiences.',
+    supplierIds: ['sup_apex_rewards', 'sup_citycard_spend'],
+    supplierNames: ['Apex Club Loyalty', 'MetroPay Retail Card Feed'],
+    audienceCount: 156000,
+    pricingModel: 'Flat Fee',
+    price: 2100,
+    privacyStatus: 'Consent Verified · Privacy-Safe',
+    createdAt: '2026-11-27',
+  },
+  {
+    id: 'pack_finance_card',
+    name: 'Prime Credit & Wealth Upgrade Seekers',
+    category: 'Loyalty & High-Spend',
+    description:
+      'High-credit-tier retail cardholders and new homeowners evaluating rewards cards, refinancing, and savings.',
+    supplierIds: ['sup_citycard_spend', 'sup_homekey_deeds'],
+    supplierNames: ['MetroPay Retail Card Feed', 'HomeKey Property Registry'],
+    audienceCount: 178000,
+    pricingModel: 'Flat Fee',
+    price: 2600,
+    privacyStatus: 'Consent Verified · Privacy-Safe',
+    createdAt: '2026-11-28',
+  },
 ];
 
 export const INITIAL_PACT_CAMPAIGNS: PactCampaignRecord[] = [

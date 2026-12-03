@@ -22,6 +22,7 @@ export const PactTransparencyView: React.FC = () => {
   );
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
   const [demoDataOn, setDemoDataOn] = useState(true);
+  const [isControlsOpen, setIsControlsOpen] = useState(false);
 
   const [suppliers, setSuppliers] = useState<PactSupplier[]>(INITIAL_PACT_SUPPLIERS);
   const [packs, setPacks] = useState<PactAudiencePack[]>(INITIAL_PACT_PACKS);
@@ -187,22 +188,62 @@ export const PactTransparencyView: React.FC = () => {
   };
 
   return (
-    <div id="pact-page-root" className="h-full overflow-y-auto bg-[#F5F7FA] text-[#1E2229]">
-      <div className="max-w-7xl mx-auto p-5 sm:p-6 space-y-5">
-        {/* Lightweight Top Bar: Breadcrumb + Demo Data Toggle + 3-Pill Mode Switcher */}
-        <div className="bg-white rounded-xl border border-[#E1E5EA] px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-2xs">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="text-[#64748B] font-medium">Real-Time CDP</span>
-            <span className="text-[#94A3B8]">/</span>
-            <span className="font-bold text-[#1473E6]">PACT</span>
-            <span className="hidden sm:inline text-[#CBD5E1]">|</span>
-            <span className="hidden sm:inline text-[#475569]">
-              Connected to <strong>{audiences.length} CDP segments</strong> &amp;{' '}
-              <strong>{destinations.length} ad channels</strong>
-            </span>
-          </div>
+    <div id="pact-page-root" className="h-full overflow-y-auto bg-[#F5F7FA] text-[#1E2229] relative">
+      <div className="max-w-7xl mx-auto p-5 sm:p-6 pb-20 space-y-5">
+        {/* Main Content: Active PACTs Tracker OR Buyer Onboarding Wizard OR Backend Admin Panel */}
+        {viewMode === 'active_pacts' && (
+          <PactActiveTrackerView
+            campaigns={campaigns}
+            selectedCampaignId={selectedCampaignId}
+            onSelectCampaign={setSelectedCampaignId}
+            onStartNewPact={() => setViewMode('buyer_onboarding')}
+          />
+        )}
 
-          <div className="flex flex-wrap items-center gap-2">
+        {viewMode === 'buyer_onboarding' && (
+          <PactBuyerOnboardingWizard
+            demoDataOn={demoDataOn}
+            packs={packs}
+            suppliers={suppliers}
+            campaigns={campaigns}
+            onCompleteOnboarding={handleConfirmBuyAndDeliver}
+            onOpenCdpSegments={() => setActiveTab('audiences')}
+            onOpenActivePacts={(campaignId) => {
+              setSelectedCampaignId(campaignId || null);
+              setViewMode('active_pacts');
+            }}
+            onOpenAdminPanel={() => setViewMode('admin_panel')}
+          />
+        )}
+
+        {viewMode === 'admin_panel' && (
+          <PactAdminPanel
+            suppliers={suppliers}
+            packs={packs}
+            campaigns={campaigns}
+            onAddSupplier={handleAddSupplier}
+            onCreatePack={handleCreatePack}
+            onConfirmBuyAndDeliver={handleConfirmBuyAndDeliver}
+            onBackToBuyerWizard={() => setViewMode('buyer_onboarding')}
+          />
+        )}
+      </div>
+
+      {/* Bottom-Right Floating Laboratory Flask Control & Expandable Strip */}
+      <div className="fixed bottom-5 right-5 z-40 flex items-center justify-end max-w-[calc(100vw-2.5rem)]">
+        {isControlsOpen ? (
+          <div className="bg-white/95 backdrop-blur-md rounded-2xl border border-[#CBD5E1] shadow-xl pl-4 pr-2 py-2 flex flex-wrap items-center gap-3 transition-all duration-200">
+            <div className="hidden md:flex items-center gap-2 text-xs pr-1">
+              <span className="text-[#64748B] font-medium">Real-Time CDP</span>
+              <span className="text-[#94A3B8]">/</span>
+              <span className="font-bold text-[#1473E6]">PACT</span>
+              <span className="text-[#CBD5E1]">|</span>
+              <span className="text-[#475569]">
+                <strong>{audiences.length} CDP segments</strong> &amp;{' '}
+                <strong>{destinations.length} ad channels</strong>
+              </span>
+            </div>
+
             {/* Demo Data On / Off Toggle */}
             <button
               type="button"
@@ -220,7 +261,7 @@ export const PactTransparencyView: React.FC = () => {
             </button>
 
             {/* 3 Clean Mode Pills: Active PACTs, Buyer Onboarding, Backend Admin Panel */}
-            <div className="inline-flex rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] p-0.5 gap-0.5">
+            <div className="inline-flex flex-wrap rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] p-0.5 gap-0.5">
               <button
                 type="button"
                 id="pact-open-active-pacts-btn"
@@ -264,45 +305,38 @@ export const PactTransparencyView: React.FC = () => {
                 <span>Backend Admin Panel</span>
               </button>
             </div>
+
+            {/* Round Flask Trigger (click again to retract) */}
+            <button
+              type="button"
+              id="pact-lab-controls-toggle"
+              onClick={() => setIsControlsOpen(false)}
+              aria-expanded={true}
+              aria-label="Retract PACT lab controls"
+              title="Click to retract controls"
+              className="w-10 h-10 rounded-full bg-[#1473E6] hover:bg-[#0D66D0] text-white shadow-sm flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+            >
+              <FlaskConical className="w-4.5 h-4.5" />
+            </button>
           </div>
-        </div>
-
-        {/* Main Content: Active PACTs Tracker OR Buyer Onboarding Wizard OR Backend Admin Panel */}
-        {viewMode === 'active_pacts' && (
-          <PactActiveTrackerView
-            campaigns={campaigns}
-            selectedCampaignId={selectedCampaignId}
-            onSelectCampaign={setSelectedCampaignId}
-            onStartNewPact={() => setViewMode('buyer_onboarding')}
-          />
-        )}
-
-        {viewMode === 'buyer_onboarding' && (
-          <PactBuyerOnboardingWizard
-            demoDataOn={demoDataOn}
-            packs={packs}
-            suppliers={suppliers}
-            campaigns={campaigns}
-            onCompleteOnboarding={handleConfirmBuyAndDeliver}
-            onOpenCdpSegments={() => setActiveTab('audiences')}
-            onOpenActivePacts={(campaignId) => {
-              setSelectedCampaignId(campaignId || null);
-              setViewMode('active_pacts');
-            }}
-            onOpenAdminPanel={() => setViewMode('admin_panel')}
-          />
-        )}
-
-        {viewMode === 'admin_panel' && (
-          <PactAdminPanel
-            suppliers={suppliers}
-            packs={packs}
-            campaigns={campaigns}
-            onAddSupplier={handleAddSupplier}
-            onCreatePack={handleCreatePack}
-            onConfirmBuyAndDeliver={handleConfirmBuyAndDeliver}
-            onBackToBuyerWizard={() => setViewMode('buyer_onboarding')}
-          />
+        ) : (
+          <button
+            type="button"
+            id="pact-lab-controls-toggle"
+            onClick={() => setIsControlsOpen(true)}
+            aria-expanded={false}
+            aria-label="Expand PACT lab controls"
+            title="PACT Mode & Demo Controls"
+            className="w-12 h-12 rounded-full bg-[#0B2954] hover:bg-[#1473E6] text-white shadow-lg border border-white/20 flex items-center justify-center cursor-pointer transition-all hover:scale-105 relative"
+          >
+            <FlaskConical className="w-5 h-5" />
+            {demoDataOn && (
+              <span
+                aria-hidden="true"
+                className="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-[#0B2954]"
+              />
+            )}
+          </button>
         )}
       </div>
     </div>
