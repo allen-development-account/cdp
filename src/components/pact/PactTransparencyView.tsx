@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { FlaskConical, Settings2, UserCheck } from 'lucide-react';
+import { Activity, FlaskConical, Settings2, UserCheck } from 'lucide-react';
 import { useCDP } from '../../context/CDPContext';
 import {
   INITIAL_PACT_CAMPAIGNS,
@@ -7,13 +7,20 @@ import {
   INITIAL_PACT_SUPPLIERS,
 } from '../../data/pactSeedData';
 import { PactAudiencePack, PactCampaignRecord, PactSupplier } from '../../types/pact';
+import { PactActiveTrackerView } from './PactActiveTrackerView';
 import { PactAdminPanel } from './PactAdminPanel';
-import { PactBuyerOnboardingWizard } from './PactBuyerOnboardingWizard';
+import {
+  PactBuyerOnboardingWizard,
+  PactGuaranteeCompletionPayload,
+} from './PactBuyerOnboardingWizard';
 
 export const PactTransparencyView: React.FC = () => {
   const { audiences, destinations, createAudience, setActiveTab, addAuditLog, addTerminalLog } = useCDP();
 
-  const [viewMode, setViewMode] = useState<'buyer_onboarding' | 'admin_panel'>('buyer_onboarding');
+  const [viewMode, setViewMode] = useState<'active_pacts' | 'buyer_onboarding' | 'admin_panel'>(
+    'buyer_onboarding'
+  );
+  const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
   const [demoDataOn, setDemoDataOn] = useState(true);
 
   const [suppliers, setSuppliers] = useState<PactSupplier[]>(INITIAL_PACT_SUPPLIERS);
@@ -26,6 +33,7 @@ export const PactTransparencyView: React.FC = () => {
       setSuppliers([]);
       setPacks([]);
       setCampaigns([]);
+      setSelectedCampaignId(null);
     } else {
       setDemoDataOn(true);
       setSuppliers(INITIAL_PACT_SUPPLIERS);
@@ -52,23 +60,39 @@ export const PactTransparencyView: React.FC = () => {
     );
   };
 
-  const handleConfirmBuyAndDeliver = ({
-    pack,
-    campaignName,
-    totalBudget,
-    dataCostPaid,
-    supplierSharePct,
-    adMiddlemanFeePct,
-    workingMediaSpend,
-  }: {
-    pack: PactAudiencePack;
-    campaignName: string;
-    totalBudget: number;
-    dataCostPaid: number;
-    supplierSharePct: number;
-    adMiddlemanFeePct: number;
-    workingMediaSpend: number;
-  }) => {
+  const handleConfirmBuyAndDeliver = (
+    params: {
+      pack: PactAudiencePack;
+      campaignName: string;
+      totalBudget: number;
+      dataCostPaid: number;
+      supplierSharePct: number;
+      adMiddlemanFeePct: number;
+      workingMediaSpend: number;
+    } & Partial<PactGuaranteeCompletionPayload>
+  ): string => {
+    const {
+      pack,
+      campaignName,
+      totalBudget,
+      dataCostPaid,
+      supplierSharePct,
+      adMiddlemanFeePct,
+      workingMediaSpend,
+      buyerCompany,
+      outcomeType,
+      targetVolume,
+      unitLabel,
+      durationDays,
+      makeGoodRateUsd,
+      attributionWindow,
+      holdoutPct,
+      destination,
+      conversionSignal,
+      eligibleProfilesActivated,
+      guaranteeClause,
+    } = params;
+
     createAudience({
       name: `${pack.name} (iDataProvider)`,
       description: `Delivered from PACT for "${campaignName}". ${pack.description}`,
@@ -81,9 +105,20 @@ export const PactTransparencyView: React.FC = () => {
 
     const estimatedConversions = Math.max(25, Math.round(workingMediaSpend / 48));
     const estimatedSales = Math.round(workingMediaSpend * 2.15);
+    const newId = `cmp_${Date.now().toString(36)}`;
+    const today = new Date().toISOString().slice(0, 10);
+    const resolvedTarget = targetVolume ?? estimatedConversions;
+    const resolvedUnit = unitLabel ?? 'verified conversions';
+    const resolvedDuration = durationDays ?? 30;
+    const resolvedRate = makeGoodRateUsd ?? 18.0;
+    const resolvedClause =
+      guaranteeClause ??
+      `Guaranteed: ${resolvedTarget.toLocaleString()} ${resolvedUnit} within ${resolvedDuration} days. Shortfalls auto-credit at $${resolvedRate.toFixed(2)}/unit.`;
+    const resolvedDestination = destination ?? 'CDP Segments · Meta Ads';
+    const resolvedProfiles = eligibleProfilesActivated ?? Math.round(pack.audienceCount * 0.28);
 
     const newCampaign: PactCampaignRecord = {
-      id: `cmp_${Date.now().toString(36)}`,
+      id: newId,
       campaignName,
       packId: pack.id,
       packName: pack.name,
@@ -96,24 +131,65 @@ export const PactTransparencyView: React.FC = () => {
       conversionsCount: estimatedConversions,
       salesRevenue: estimatedSales,
       deliveredToCdp: true,
-      launchedAt: new Date().toISOString().slice(0, 10),
+      launchedAt: today,
+      buyerCompany: buyerCompany || 'UrbanCart Retail',
+      outcomeType: outcomeType || 'Conversion Guarantee',
+      targetVolume: resolvedTarget,
+      actualVolume: Math.round(resolvedTarget * 0.08),
+      unitLabel: resolvedUnit,
+      durationDays: resolvedDuration,
+      daysRemaining: resolvedDuration,
+      attainmentStatus: 'On Track',
+      statusReason: 'Stage 1 data activated · Outcome signal stream initialized',
+      makeGoodRateUsd: resolvedRate,
+      makeGoodCreditUsd: 0,
+      attributionWindow: attributionWindow || '7-day click / 1-day view',
+      holdoutPct: holdoutPct ?? 10,
+      destination: resolvedDestination,
+      conversionSignal: conversionSignal || 'Web SDK Purchase Event',
+      freshnessLabel: 'Synced just now',
+      consentPassRatePct: 99.6,
+      eligibleProfilesActivated: resolvedProfiles,
+      guaranteeClause: resolvedClause,
+      auditEvents: [
+        {
+          id: `aud_${newId}_1`,
+          timestamp: `${today} Live`,
+          actor: 'XDM Consent Engine',
+          event: 'Guaranteed PACT Activated',
+          detail: `${resolvedProfiles.toLocaleString()} consent-verified profiles activated to ${resolvedDestination}.`,
+        },
+      ],
+      makeGoodLedger: [
+        {
+          id: `mg_${newId}_1`,
+          date: today,
+          trigger: 'Guarantee Escrow Initialized',
+          shortfallUnits: 0,
+          creditRateUsd: resolvedRate,
+          creditIssuedUsd: 0,
+          status: 'Protected',
+        },
+      ],
     };
 
     setCampaigns((prev) => [newCampaign, ...prev]);
 
     addAuditLog({
       category: 'Audience & Activation',
-      action: 'PACT_PACK_DELIVERED_TO_CDP',
+      action: 'PACT_GUARANTEED_ACTIVATED',
       targetEntity: pack.name,
-      summary: `Onboarded buyer & delivered "${pack.name}" ($${dataCostPaid.toLocaleString()} data fee) to CDP for campaign "${campaignName}".`,
-      complianceFlags: ['Consent Verified', 'Privacy-Safe Pack'],
+      summary: `Activated guaranteed PACT "${campaignName}" (${outcomeType || 'Outcome Guarantee'}) with "${pack.name}" ($${dataCostPaid.toLocaleString()} data fee).`,
+      complianceFlags: ['Consent Verified', 'XDM Schema Enforced'],
     });
+
+    return newId;
   };
 
   return (
     <div id="pact-page-root" className="h-full overflow-y-auto bg-[#F5F7FA] text-[#1E2229]">
       <div className="max-w-7xl mx-auto p-5 sm:p-6 space-y-5">
-        {/* Lightweight Top Bar: Breadcrumb + Demo Data Toggle + Separate Backend Admin Panel Switch */}
+        {/* Lightweight Top Bar: Breadcrumb + Demo Data Toggle + 3-Pill Mode Switcher */}
         <div className="bg-white rounded-xl border border-[#E1E5EA] px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-2xs">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="text-[#64748B] font-medium">Real-Time CDP</span>
@@ -132,7 +208,7 @@ export const PactTransparencyView: React.FC = () => {
               type="button"
               id="pact-demo-data-toggle"
               onClick={handleToggleDemoData}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-1.5 transition-colors cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 demoDataOn
                   ? 'bg-[#EFF6FF] text-[#1473E6] border-[#BFDBFE] hover:bg-[#DBEAFE]'
                   : 'bg-[#F8FAFC] text-[#475569] border-[#CBD5E1] hover:bg-slate-100'
@@ -143,12 +219,29 @@ export const PactTransparencyView: React.FC = () => {
               <span>Demo Data: {demoDataOn ? 'On' : 'Off'}</span>
             </button>
 
-            {/* Buyer Onboarding vs Separate Backend Admin Panel Switch */}
-            <div className="inline-flex rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] p-0.5">
+            {/* 3 Clean Mode Pills: Active PACTs, Buyer Onboarding, Backend Admin Panel */}
+            <div className="inline-flex rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] p-0.5 gap-0.5">
               <button
                 type="button"
+                id="pact-open-active-pacts-btn"
+                onClick={() => {
+                  setSelectedCampaignId(null);
+                  setViewMode('active_pacts');
+                }}
+                className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 tabular-nums ${
+                  viewMode === 'active_pacts'
+                    ? 'bg-[#1473E6] text-white shadow-2xs'
+                    : 'text-[#475569] hover:text-[#1E2229]'
+                }`}
+              >
+                <Activity className="w-3.5 h-3.5" />
+                <span>Active PACTs ({campaigns.length})</span>
+              </button>
+              <button
+                type="button"
+                id="pact-open-buyer-onboarding-btn"
                 onClick={() => setViewMode('buyer_onboarding')}
-                className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   viewMode === 'buyer_onboarding'
                     ? 'bg-[#1473E6] text-white shadow-2xs'
                     : 'text-[#475569] hover:text-[#1E2229]'
@@ -161,7 +254,7 @@ export const PactTransparencyView: React.FC = () => {
                 type="button"
                 id="pact-open-admin-panel-btn"
                 onClick={() => setViewMode('admin_panel')}
-                className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                className={`px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   viewMode === 'admin_panel'
                     ? 'bg-[#1E2229] text-white shadow-2xs'
                     : 'text-[#475569] hover:text-[#1E2229]'
@@ -174,17 +267,33 @@ export const PactTransparencyView: React.FC = () => {
           </div>
         </div>
 
-        {/* Main Content: Clean Data Buyer Onboarding Wizard OR Separate Backend Admin Panel */}
-        {viewMode === 'buyer_onboarding' ? (
+        {/* Main Content: Active PACTs Tracker OR Buyer Onboarding Wizard OR Backend Admin Panel */}
+        {viewMode === 'active_pacts' && (
+          <PactActiveTrackerView
+            campaigns={campaigns}
+            selectedCampaignId={selectedCampaignId}
+            onSelectCampaign={setSelectedCampaignId}
+            onStartNewPact={() => setViewMode('buyer_onboarding')}
+          />
+        )}
+
+        {viewMode === 'buyer_onboarding' && (
           <PactBuyerOnboardingWizard
             demoDataOn={demoDataOn}
             packs={packs}
             suppliers={suppliers}
+            campaigns={campaigns}
             onCompleteOnboarding={handleConfirmBuyAndDeliver}
             onOpenCdpSegments={() => setActiveTab('audiences')}
+            onOpenActivePacts={(campaignId) => {
+              setSelectedCampaignId(campaignId || null);
+              setViewMode('active_pacts');
+            }}
             onOpenAdminPanel={() => setViewMode('admin_panel')}
           />
-        ) : (
+        )}
+
+        {viewMode === 'admin_panel' && (
           <PactAdminPanel
             suppliers={suppliers}
             packs={packs}
@@ -199,3 +308,4 @@ export const PactTransparencyView: React.FC = () => {
     </div>
   );
 };
+

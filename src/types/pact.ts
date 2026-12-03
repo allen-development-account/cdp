@@ -18,6 +18,31 @@ export type PactPackCategory =
 
 export type PactReturnStatus = 'Worth It' | 'Watch Cost' | 'Low Return';
 
+export type PactOutcomeType =
+  | 'Reach Guarantee'
+  | 'Action Guarantee'
+  | 'Conversion Guarantee';
+
+export type PactAttainmentStatus = 'On Track' | 'Needs Attention' | 'At Risk';
+
+export interface PactAuditEvent {
+  id: string;
+  timestamp: string;
+  actor: string;
+  event: string;
+  detail: string;
+}
+
+export interface PactMakeGoodEntry {
+  id: string;
+  date: string;
+  trigger: string;
+  shortfallUnits: number;
+  creditRateUsd: number;
+  creditIssuedUsd: number;
+  status: 'Protected' | 'Auto-Credited' | 'Pending Review';
+}
+
 export interface PactSupplier {
   id: string;
   name: string;
@@ -59,4 +84,27 @@ export interface PactCampaignRecord {
   salesRevenue: number;
   deliveredToCdp: boolean;
   launchedAt: string;
+  // Outcome-Guaranteed Data PACT fields
+  buyerCompany?: string;
+  outcomeType?: PactOutcomeType;
+  targetVolume?: number;
+  actualVolume?: number;
+  unitLabel?: string;
+  durationDays?: number;
+  daysRemaining?: number;
+  attainmentStatus?: PactAttainmentStatus;
+  statusReason?: string;
+  makeGoodRateUsd?: number;
+  makeGoodCreditUsd?: number;
+  attributionWindow?: string;
+  holdoutPct?: number;
+  destination?: string;
+  conversionSignal?: string;
+  freshnessLabel?: string;
+  consentPassRatePct?: number;
+  eligibleProfilesActivated?: number;
+  guaranteeClause?: string;
+  auditEvents?: PactAuditEvent[];
+  makeGoodLedger?: PactMakeGoodEntry[];
 }
+

@@ -1,86 +1,47 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
-  Building2,
   Check,
   CheckCircle2,
-  DollarSign,
+  ChevronDown,
+  ChevronUp,
   Layers,
   Lock,
-  Package,
   Rocket,
   ShieldCheck,
   Sparkles,
-  Target,
+  TrendingUp,
   Users,
 } from 'lucide-react';
 import {
   PactAudiencePack,
-  PactPackCategory,
-  PactPricingModel,
+  PactCampaignRecord,
+  PactOutcomeType,
   PactSupplier,
 } from '../../types/pact';
+import {
+  evaluateHistoricFeasibility,
+  PactFeasibilityVerifier,
+} from './PactFeasibilityVerifier';
 
-interface BuyerOnboardingAnswers {
+interface GuaranteeWizardAnswers {
   buyerName: string;
   buyerRole: string;
   companyName: string;
   businessType: string;
   primaryGoal: string;
-  wantedCategories: PactPackCategory[];
-  audienceSizeTier: 'starter' | 'growth' | 'scale';
-  region: string;
-  preferredPricing: PactPricingModel;
-  campaignBudget: number;
-  maxMiddlemanPct: number;
-  requireOptInConsent: boolean;
-  privacySafeOnly: boolean;
-  autoBlockHighFees: boolean;
   selectedPackId: string;
+  region: string;
+  outcomeType: PactOutcomeType;
+  targetVolume: number;
+  durationDays: 14 | 30 | 60;
+  attributionWindow: '7-day click / 1-day view' | '14-day click / 1-day view' | '1-day click';
+  holdoutPct: 5 | 10;
   campaignName: string;
   deliveryTargets: string[];
+  conversionSignal: string;
 }
-
-const DEMO_ANSWERS: BuyerOnboardingAnswers = {
-  buyerName: 'Sarah Jenkins',
-  buyerRole: 'Growth Marketing Lead',
-  companyName: 'UrbanCart Retail',
-  businessType: 'Retail & E-Commerce',
-  primaryGoal: 'Find New Customers',
-  wantedCategories: ['Shoppers & Retail', 'Loyalty & High-Spend'],
-  audienceSizeTier: 'growth',
-  region: 'United States',
-  preferredPricing: 'Flat Fee',
-  campaignBudget: 12000,
-  maxMiddlemanPct: 15,
-  requireOptInConsent: true,
-  privacySafeOnly: true,
-  autoBlockHighFees: true,
-  selectedPackId: 'pack_weekend_grocery',
-  campaignName: 'UrbanCart — Q4 New Shopper Growth',
-  deliveryTargets: ['CDP Segments', 'Meta Ads', 'Google Ads'],
-};
-
-const BLANK_ANSWERS: BuyerOnboardingAnswers = {
-  buyerName: '',
-  buyerRole: '',
-  companyName: '',
-  businessType: '',
-  primaryGoal: '',
-  wantedCategories: [],
-  audienceSizeTier: 'growth',
-  region: 'United States',
-  preferredPricing: 'Flat Fee',
-  campaignBudget: 10000,
-  maxMiddlemanPct: 15,
-  requireOptInConsent: true,
-  privacySafeOnly: true,
-  autoBlockHighFees: true,
-  selectedPackId: '',
-  campaignName: '',
-  deliveryTargets: ['CDP Segments'],
-};
 
 const BUSINESS_TYPES = [
   'Retail & E-Commerce',
@@ -91,61 +52,170 @@ const BUSINESS_TYPES = [
   'Media & Agency',
 ];
 
-const BUYER_GOALS = [
-  { label: 'Find New Customers', hint: 'Reach people who have never bought from you yet' },
-  { label: 'Bring Back Past Shoppers', hint: 'Re-engage active buyers in your category' },
-  { label: 'Promote Seasonal Offer', hint: 'Drive quick holiday or flash-sale purchases' },
-  { label: 'Grow Loyalty Sign-Ups', hint: 'Target frequent shoppers likely to join rewards' },
-];
-
-const PACK_INTEREST_OPTIONS: {
-  category: PactPackCategory;
-  title: string;
+const BUYER_GOALS: {
+  label: string;
   hint: string;
+  recommendedOutcome: PactOutcomeType;
+  defaultVolume: number;
 }[] = [
   {
-    category: 'Shoppers & Retail',
-    title: 'Weekly Shoppers & Retail Browsers',
-    hint: 'People actively buying groceries, clothing, or everyday essentials',
+    label: 'Find New Customers',
+    hint: 'Reach shoppers who have never bought from your brand yet',
+    recommendedOutcome: 'Reach Guarantee',
+    defaultVolume: 42000,
   },
   {
-    category: 'Loyalty & High-Spend',
-    title: 'Loyalty & High-Spend Members',
-    hint: 'Repeat shoppers in top spending tiers who respond well to offers',
+    label: 'Bring Back Past Shoppers',
+    hint: 'Re-engage active category buyers to drive repeat orders',
+    recommendedOutcome: 'Conversion Guarantee',
+    defaultVolume: 220,
   },
   {
-    category: 'Home & Movers',
-    title: 'Recent Home Buyers & Movers',
-    hint: 'Households moving into a new home who need furniture and appliances',
+    label: 'Promote Seasonal Offer',
+    hint: 'Drive quick holiday, launch, or flash-sale purchases',
+    recommendedOutcome: 'Conversion Guarantee',
+    defaultVolume: 300,
   },
   {
-    category: 'Tech & Electronics',
-    title: 'Tech & Gadget Upgraders',
-    hint: 'Shoppers comparing laptops, TVs, and smart home devices',
-  },
-  {
-    category: 'Travel & Dining',
-    title: 'Travel & Dining Enthusiasts',
-    hint: 'Frequent travelers, diners, and weekend experience seekers',
+    label: 'Grow Loyalty Sign-Ups',
+    hint: 'Convert frequent shoppers into loyalty or rewards members',
+    recommendedOutcome: 'Action Guarantee',
+    defaultVolume: 5000,
   },
 ];
 
-const DELIVERY_CHANNELS = ['CDP Segments', 'Meta Ads', 'Google Ads', 'Amazon DSP', 'LinkedIn Ads'];
+const OUTCOME_CARDS: {
+  type: PactOutcomeType;
+  title: string;
+  subtitle: string;
+  unitLabel: string;
+  min: number;
+  max: number;
+  step: number;
+  presets: number[];
+  costPerUnit: number;
+  makeGoodPerUnit: number;
+}[] = [
+  {
+    type: 'Reach Guarantee',
+    title: 'Verified Reach',
+    subtitle: 'Guaranteed number of consent-safe profiles reached',
+    unitLabel: 'verified profiles reached',
+    min: 10000,
+    max: 250000,
+    step: 5000,
+    presets: [25000, 50000, 100000, 165000],
+    costPerUnit: 0.08,
+    makeGoodPerUnit: 0.05,
+  },
+  {
+    type: 'Action Guarantee',
+    title: 'Customer Actions',
+    subtitle: 'Guaranteed clicks, qualified leads, or loyalty sign-ups',
+    unitLabel: 'qualified sign-ups',
+    min: 1000,
+    max: 20000,
+    step: 500,
+    presets: [2500, 5000, 10000, 15000],
+    costPerUnit: 2.4,
+    makeGoodPerUnit: 1.2,
+  },
+  {
+    type: 'Conversion Guarantee',
+    title: 'Attributed Purchases',
+    subtitle: 'Guaranteed attributed orders or incremental sales uplift',
+    unitLabel: 'attributed purchases',
+    min: 50,
+    max: 1000,
+    step: 25,
+    presets: [150, 220, 400, 750],
+    costPerUnit: 54.0,
+    makeGoodPerUnit: 24.0,
+  },
+];
+
+const DESTINATION_OPTIONS = [
+  'CDP Segments',
+  'Live Storefront',
+  'Meta Ads',
+  'Google Ads',
+  'Webhook / API',
+  'Databricks Delta',
+];
+
+const CONVERSION_SIGNALS = [
+  'Web SDK Purchase Event',
+  'Server-Side CAPI Postback',
+  'CDP Loyalty Webhook',
+  'Ad Platform Verified Reach',
+];
+
+const DEMO_ANSWERS: GuaranteeWizardAnswers = {
+  buyerName: 'Sarah Jenkins',
+  buyerRole: 'Growth Marketing Lead',
+  companyName: 'UrbanCart Retail',
+  businessType: 'Retail & E-Commerce',
+  primaryGoal: 'Find New Customers',
+  selectedPackId: 'pack_weekend_grocery',
+  region: 'United States',
+  outcomeType: 'Reach Guarantee',
+  targetVolume: 42000,
+  durationDays: 30,
+  attributionWindow: '7-day click / 1-day view',
+  holdoutPct: 10,
+  campaignName: 'UrbanCart — Q4 Guaranteed Shopper Reach',
+  deliveryTargets: ['CDP Segments', 'Live Storefront', 'Meta Ads'],
+  conversionSignal: 'Ad Platform Verified Reach',
+};
+
+const BLANK_ANSWERS: GuaranteeWizardAnswers = {
+  buyerName: '',
+  buyerRole: '',
+  companyName: '',
+  businessType: 'Retail & E-Commerce',
+  primaryGoal: '',
+  selectedPackId: '',
+  region: 'United States',
+  outcomeType: 'Reach Guarantee',
+  targetVolume: 42000,
+  durationDays: 30,
+  attributionWindow: '7-day click / 1-day view',
+  holdoutPct: 10,
+  campaignName: '',
+  deliveryTargets: ['CDP Segments'],
+  conversionSignal: 'Web SDK Purchase Event',
+};
+
+export interface PactGuaranteeCompletionPayload {
+  pack: PactAudiencePack;
+  campaignName: string;
+  totalBudget: number;
+  dataCostPaid: number;
+  supplierSharePct: number;
+  adMiddlemanFeePct: number;
+  workingMediaSpend: number;
+  buyerCompany: string;
+  outcomeType: PactOutcomeType;
+  targetVolume: number;
+  unitLabel: string;
+  durationDays: 14 | 30 | 60;
+  makeGoodRateUsd: number;
+  attributionWindow: string;
+  holdoutPct: number;
+  destination: string;
+  conversionSignal: string;
+  eligibleProfilesActivated: number;
+  guaranteeClause: string;
+}
 
 interface PactBuyerOnboardingWizardProps {
   demoDataOn: boolean;
   packs: PactAudiencePack[];
   suppliers: PactSupplier[];
-  onCompleteOnboarding: (params: {
-    pack: PactAudiencePack;
-    campaignName: string;
-    totalBudget: number;
-    dataCostPaid: number;
-    supplierSharePct: number;
-    adMiddlemanFeePct: number;
-    workingMediaSpend: number;
-  }) => void;
+  campaigns: PactCampaignRecord[];
+  onCompleteOnboarding: (params: PactGuaranteeCompletionPayload) => string | void;
   onOpenCdpSegments: () => void;
+  onOpenActivePacts: (campaignId?: string) => void;
   onOpenAdminPanel: () => void;
 }
 
@@ -153,190 +223,271 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
   demoDataOn,
   packs,
   suppliers,
+  campaigns,
   onCompleteOnboarding,
   onOpenCdpSegments,
+  onOpenActivePacts,
   onOpenAdminPanel,
 }) => {
-  const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4 | 5 | 6>(1);
   const [isCompleted, setIsCompleted] = useState(false);
-  const [answers, setAnswers] = useState<BuyerOnboardingAnswers>(
+  const [createdCampaignId, setCreatedCampaignId] = useState<string | undefined>(undefined);
+  const [showSlaAccordion, setShowSlaAccordion] = useState(false);
+  const [feasibilityPhase, setFeasibilityPhase] = useState<'idle' | 'checking' | 'result'>('idle');
+
+  const [answers, setAnswers] = useState<GuaranteeWizardAnswers>(
     demoDataOn ? DEMO_ANSWERS : BLANK_ANSWERS
   );
 
-  // Sync when user toggles Demo Data On/Off
   useEffect(() => {
     setIsCompleted(false);
     setStep(1);
+    setShowSlaAccordion(false);
+    setFeasibilityPhase('idle');
     setAnswers(demoDataOn ? DEMO_ANSWERS : BLANK_ANSWERS);
   }, [demoDataOn]);
 
-  const toggleCategory = (cat: PactPackCategory) => {
+  const selectedPack = useMemo(() => {
+    return packs.find((p) => p.id === answers.selectedPackId) || packs[0] || null;
+  }, [packs, answers.selectedPackId]);
+
+  const outcomeConfig = useMemo(() => {
+    return OUTCOME_CARDS.find((c) => c.type === answers.outcomeType) || OUTCOME_CARDS[0];
+  }, [answers.outcomeType]);
+
+  const matchPreviewCount = useMemo(() => {
+    if (!selectedPack) return 0;
+    const regionMultiplier =
+      answers.region === 'United States'
+        ? 0.29
+        : answers.region === 'Europe (GDPR)'
+        ? 0.22
+        : answers.region === 'India'
+        ? 0.24
+        : 0.34;
+    const raw = Math.round(selectedPack.audienceCount * regionMultiplier);
+    return Math.max(12000, Math.round(raw / 1000) * 1000);
+  }, [selectedPack, answers.region]);
+
+  const guaranteeEconomics = useMemo(() => {
+    const durationMultiplier =
+      answers.durationDays === 14 ? 1.05 : answers.durationDays === 60 ? 0.92 : 1.0;
+    const rawCost = Math.round(
+      answers.targetVolume * outcomeConfig.costPerUnit * durationMultiplier
+    );
+    const totalBudget = Math.max(2500, Math.round(rawCost / 100) * 100);
+    const middlemanPct = 12;
+    const middlemanFee = Math.round(totalBudget * (middlemanPct / 100));
+    const dataFee = selectedPack
+      ? selectedPack.pricingModel === 'Flat Fee'
+        ? Math.min(Math.round(totalBudget * 0.35), Math.round(selectedPack.price))
+        : Math.round(totalBudget * 0.18)
+      : Math.round(totalBudget * 0.2);
+    const workingMedia = Math.max(500, totalBudget - dataFee - middlemanFee);
+
+    const matchedSuppliers = selectedPack
+      ? suppliers.filter((s) => selectedPack.supplierIds.includes(s.id))
+      : [];
+    const supplierSharePct =
+      matchedSuppliers.length > 0
+        ? Math.round(
+            matchedSuppliers.reduce((acc, s) => acc + s.revenueSharePct, 0) /
+              matchedSuppliers.length
+          )
+        : 60;
+
+    const unitCost = totalBudget / Math.max(1, answers.targetVolume);
+    const makeGoodRate = outcomeConfig.makeGoodPerUnit;
+
+    return {
+      totalBudget,
+      dataFee,
+      middlemanPct,
+      middlemanFee,
+      workingMedia,
+      supplierSharePct,
+      unitCost,
+      makeGoodRate,
+    };
+  }, [answers.targetVolume, answers.durationDays, outcomeConfig, selectedPack, suppliers]);
+
+  const plainEnglishClause = useMemo(() => {
+    const rateLabel =
+      outcomeConfig.makeGoodPerUnit < 1
+        ? `$${Math.round(outcomeConfig.makeGoodPerUnit * 1000)}/1k profiles`
+        : `$${outcomeConfig.makeGoodPerUnit.toFixed(2)}/unit`;
+    return `Guaranteed: ${answers.targetVolume.toLocaleString()} ${outcomeConfig.unitLabel} within ${answers.durationDays} days. Shortfalls auto-credit at ${rateLabel}.`;
+  }, [answers.targetVolume, answers.durationDays, outcomeConfig]);
+
+  const handleSelectGoal = (goal: (typeof BUYER_GOALS)[number]) => {
     setAnswers((prev) => ({
       ...prev,
-      wantedCategories: prev.wantedCategories.includes(cat)
-        ? prev.wantedCategories.filter((c) => c !== cat)
-        : [...prev.wantedCategories, cat],
+      primaryGoal: goal.label,
+      outcomeType: goal.recommendedOutcome,
+      targetVolume: goal.defaultVolume,
     }));
   };
 
-  const toggleDeliveryTarget = (target: string) => {
+  const handleSelectOutcome = (card: (typeof OUTCOME_CARDS)[number]) => {
+    setAnswers((prev) => ({
+      ...prev,
+      outcomeType: card.type,
+      targetVolume: card.presets[1],
+      conversionSignal:
+        card.type === 'Reach Guarantee'
+          ? 'Ad Platform Verified Reach'
+          : card.type === 'Action Guarantee'
+          ? 'CDP Loyalty Webhook'
+          : 'Web SDK Purchase Event',
+    }));
+  };
+
+  const toggleDestination = (dest: string) => {
     setAnswers((prev) => {
-      if (target === 'CDP Segments') return prev; // always keep CDP Segments active
-      const exists = prev.deliveryTargets.includes(target);
+      if (dest === 'CDP Segments') return prev;
+      const exists = prev.deliveryTargets.includes(dest);
       return {
         ...prev,
         deliveryTargets: exists
-          ? prev.deliveryTargets.filter((t) => t !== target)
-          : [...prev.deliveryTargets, target],
+          ? prev.deliveryTargets.filter((d) => d !== dest)
+          : [...prev.deliveryTargets, dest],
       };
     });
   };
 
-  // Match packs dynamically based on Steps 1-3 answers
-  const matchedPacks = useMemo(() => {
-    return [...packs]
-      .map((pack) => {
-        let score = 0;
-        if (answers.wantedCategories.includes(pack.category)) score += 50;
-        if (pack.pricingModel === answers.preferredPricing) score += 25;
-        if (
-          (answers.audienceSizeTier === 'starter' && pack.audienceCount <= 180000) ||
-          (answers.audienceSizeTier === 'growth' && pack.audienceCount >= 140000 && pack.audienceCount <= 300000) ||
-          (answers.audienceSizeTier === 'scale' && pack.audienceCount >= 250000)
-        ) {
-          score += 15;
-        }
-        return { pack, score };
-      })
-      .sort((a, b) => b.score - a.score);
-  }, [packs, answers.wantedCategories, answers.preferredPricing, answers.audienceSizeTier]);
+  const feasibilityAnalysis = useMemo(() => {
+    if (!selectedPack) return null;
+    return evaluateHistoricFeasibility({
+      outcomeType: answers.outcomeType,
+      targetVolume: answers.targetVolume,
+      durationDays: answers.durationDays,
+      matchPreviewCount,
+      selectedPack,
+      deliveryTargets: answers.deliveryTargets,
+      conversionSignal: answers.conversionSignal,
+      historicCampaigns: campaigns,
+    });
+  }, [
+    selectedPack,
+    answers.outcomeType,
+    answers.targetVolume,
+    answers.durationDays,
+    matchPreviewCount,
+    answers.deliveryTargets,
+    answers.conversionSignal,
+    campaigns,
+  ]);
 
-  const selectedPack = useMemo(() => {
-    return (
-      packs.find((p) => p.id === answers.selectedPackId) ||
-      matchedPacks[0]?.pack ||
-      null
-    );
-  }, [packs, answers.selectedPackId, matchedPacks]);
+  const handleCompleteFeasibilityCheck = useCallback(() => {
+    setFeasibilityPhase('result');
+  }, []);
 
-  // Ensure default campaign name & pack ID populate cleanly when moving to Step 4
-  const goToStep4 = () => {
-    const bestPackId = answers.selectedPackId || matchedPacks[0]?.pack.id || '';
-    const defaultCampName =
-      answers.campaignName.trim() ||
-      `${answers.companyName || 'My Brand'} — ${answers.primaryGoal || 'Audience Campaign'}`;
-    setAnswers((prev) => ({
-      ...prev,
-      selectedPackId: bestPackId,
-      campaignName: defaultCampName,
-    }));
-    setStep(4);
+  const handleApplyFeasibleTarget = (newTarget: number) => {
+    setAnswers((prev) => ({ ...prev, targetVolume: newTarget }));
+    setFeasibilityPhase('checking');
   };
 
-  // Upfront PACT Cost & Payout math for Step 5
-  const costPreview = useMemo(() => {
-    if (!selectedPack) return null;
-    const budget = Math.max(1000, answers.campaignBudget || 10000);
-    const middlemanPct = answers.maxMiddlemanPct;
-    const middlemanFee = Math.round(budget * (middlemanPct / 100));
+  const handleExtendDuration = (newDuration: 60) => {
+    setAnswers((prev) => ({ ...prev, durationDays: newDuration }));
+    setFeasibilityPhase('checking');
+  };
 
-    const dataFee =
-      selectedPack.pricingModel === 'Flat Fee'
-        ? Math.round(selectedPack.price)
-        : Math.round(((budget - middlemanFee) / 14) * selectedPack.price);
-
-    const workingMedia = Math.max(500, budget - dataFee - middlemanFee);
-
-    const matchedSuppliers = suppliers.filter((s) => selectedPack.supplierIds.includes(s.id));
-    const supplierSharePct =
-      matchedSuppliers.length > 0
-        ? Math.round(
-            matchedSuppliers.reduce((acc, s) => acc + s.revenueSharePct, 0) / matchedSuppliers.length
-          )
-        : 60;
-
-    const supplierPayout = Math.round(dataFee * (supplierSharePct / 100));
-    const iDataProviderShare = Math.max(0, dataFee - supplierPayout);
-
-    return {
-      budget,
-      dataFee,
-      supplierSharePct,
-      supplierPayout,
-      iDataProviderShare,
-      middlemanPct,
-      middlemanFee,
-      workingMedia,
-      dataPct: Math.round((dataFee / budget) * 100),
-      workingPct: Math.max(0, 100 - Math.round((dataFee / budget) * 100) - middlemanPct),
-    };
-  }, [selectedPack, answers.campaignBudget, answers.maxMiddlemanPct, suppliers]);
+  const goToStep5Feasibility = () => {
+    const fallbackName =
+      answers.campaignName.trim() ||
+      `${answers.companyName || 'My Brand'} — ${answers.outcomeType}`;
+    setAnswers((prev) => ({
+      ...prev,
+      selectedPackId: prev.selectedPackId || selectedPack?.id || '',
+      campaignName: fallbackName,
+    }));
+    setFeasibilityPhase('checking');
+    setStep(5);
+  };
 
   const canProceedStep1 =
-    answers.companyName.trim().length > 0 &&
-    answers.businessType.length > 0 &&
-    answers.primaryGoal.length > 0;
+    answers.companyName.trim().length > 0 && answers.businessType.length > 0;
+  const canProceedStep2 = answers.primaryGoal.length > 0;
+  const canProceedStep3 = Boolean(selectedPack);
+  const canProceedStep4 = answers.targetVolume > 0;
+  const isFeasibilityPassing =
+    feasibilityPhase === 'result' &&
+    feasibilityAnalysis !== null &&
+    feasibilityAnalysis.verdict !== 'infeasible';
+  const canActivateStep6 =
+    Boolean(selectedPack) && answers.campaignName.trim().length > 0 && isFeasibilityPassing;
 
-  const canProceedStep2 = answers.wantedCategories.length > 0;
-  const canProceedStep3 = answers.campaignBudget >= 1000;
-  const canProceedStep4 = Boolean(selectedPack) && answers.campaignName.trim().length > 0;
-
-  const handleFinish = () => {
-    if (!selectedPack || !costPreview) return;
-    onCompleteOnboarding({
+  const handleActivatePact = () => {
+    if (!selectedPack) return;
+    const newId = onCompleteOnboarding({
       pack: selectedPack,
       campaignName: answers.campaignName.trim(),
-      totalBudget: costPreview.budget,
-      dataCostPaid: costPreview.dataFee,
-      supplierSharePct: costPreview.supplierSharePct,
-      adMiddlemanFeePct: costPreview.middlemanPct,
-      workingMediaSpend: costPreview.workingMedia,
+      totalBudget: guaranteeEconomics.totalBudget,
+      dataCostPaid: guaranteeEconomics.dataFee,
+      supplierSharePct: guaranteeEconomics.supplierSharePct,
+      adMiddlemanFeePct: guaranteeEconomics.middlemanPct,
+      workingMediaSpend: guaranteeEconomics.workingMedia,
+      buyerCompany: answers.companyName.trim() || 'UrbanCart Retail',
+      outcomeType: answers.outcomeType,
+      targetVolume: answers.targetVolume,
+      unitLabel: outcomeConfig.unitLabel,
+      durationDays: answers.durationDays,
+      makeGoodRateUsd: guaranteeEconomics.makeGoodRate,
+      attributionWindow: answers.attributionWindow,
+      holdoutPct: answers.holdoutPct,
+      destination: answers.deliveryTargets.join(' · '),
+      conversionSignal: answers.conversionSignal,
+      eligibleProfilesActivated: matchPreviewCount,
+      guaranteeClause: plainEnglishClause,
     });
+    if (typeof newId === 'string') setCreatedCampaignId(newId);
     setIsCompleted(true);
   };
 
   const wizardSteps = [
     { num: 1 as const, label: 'About You' },
-    { num: 2 as const, label: 'Data Packs Needed' },
-    { num: 3 as const, label: 'Budget & Privacy' },
-    { num: 4 as const, label: 'Pick Matched Pack' },
-    { num: 5 as const, label: 'Review & Deliver' },
+    { num: 2 as const, label: 'Goal' },
+    { num: 3 as const, label: 'Audience' },
+    { num: 4 as const, label: 'Guarantee' },
+    { num: 5 as const, label: 'Feasibility' },
+    { num: 6 as const, label: 'Launch' },
   ];
 
-  // Completion Screen
-  if (isCompleted && selectedPack && costPreview) {
+  // ================= COMPLETION VIEW =================
+  if (isCompleted && selectedPack) {
     return (
       <div className="max-w-3xl mx-auto bg-white rounded-2xl border border-[#E1E5EA] shadow-sm p-8 text-center space-y-5">
         <div className="w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center mx-auto">
           <CheckCircle2 className="w-8 h-8" />
         </div>
         <div className="space-y-1.5">
-          <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-0.5 rounded-full">
-            Pact Confirmed &amp; Delivered
-          </span>
+          <div className="text-xs font-bold uppercase tracking-wider text-emerald-700">
+            Outcome-Guaranteed PACT Activated
+          </div>
           <h2 className="text-2xl font-bold text-[#1E2229]">
-            You&apos;re All Set, {answers.buyerName || answers.companyName}!
+            Live Guarantee Active for {answers.companyName || answers.buyerName}!
           </h2>
-          <p className="text-sm text-[#475569] max-w-xl mx-auto">
-            <strong>{selectedPack.name}</strong> ({selectedPack.audienceCount.toLocaleString()} privacy-safe people) has been delivered to your CDP Segments for{' '}
-            <strong>{answers.campaignName}</strong>.
-          </p>
+          <p className="text-sm text-[#475569] max-w-xl mx-auto">{plainEnglishClause}</p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-left max-w-xl mx-auto pt-2">
           <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-3.5">
-            <div className="text-[11px] text-[#64748B]">Upfront Data Fee</div>
-            <div className="text-lg font-bold text-[#1473E6]">${costPreview.dataFee.toLocaleString()}</div>
-            <div className="text-[11px] text-[#64748B]">Tracked in PACT</div>
+            <div className="text-[11px] text-[#64748B]">Guaranteed Target</div>
+            <div className="text-lg font-bold text-[#1473E6] tabular-nums">
+              {answers.targetVolume.toLocaleString()}
+            </div>
+            <div className="text-[11px] text-[#64748B]">{outcomeConfig.unitLabel}</div>
           </div>
           <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-3.5">
-            <div className="text-[11px] text-[#64748B]">Working Ad Spend</div>
-            <div className="text-lg font-bold text-emerald-700">${costPreview.workingMedia.toLocaleString()}</div>
-            <div className="text-[11px] text-[#64748B]">Actual media budget</div>
+            <div className="text-[11px] text-[#64748B]">Committed Budget</div>
+            <div className="text-lg font-bold text-[#1E2229] tabular-nums">
+              ${guaranteeEconomics.totalBudget.toLocaleString()}
+            </div>
+            <div className="text-[11px] text-[#64748B]">{answers.durationDays}-day escrow</div>
           </div>
           <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-3.5">
-            <div className="text-[11px] text-[#64748B]">Delivered To</div>
-            <div className="text-sm font-bold text-[#1E2229] mt-0.5">
+            <div className="text-[11px] text-[#64748B]">Destinations</div>
+            <div className="text-xs font-bold text-[#1E2229] mt-1">
               {answers.deliveryTargets.join(', ')}
             </div>
           </div>
@@ -345,19 +496,19 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
         <div className="flex flex-wrap items-center justify-center gap-3 pt-3">
           <button
             type="button"
-            onClick={onOpenCdpSegments}
-            className="px-4 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer"
+            onClick={() => onOpenActivePacts(createdCampaignId)}
+            className="px-4 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
-            <Layers className="w-4 h-4" />
-            <span>Open Delivered Segment in CDP</span>
+            <TrendingUp className="w-4 h-4" />
+            <span>Open Live Outcome Tracker</span>
           </button>
           <button
             type="button"
-            onClick={onOpenAdminPanel}
-            className="px-4 py-2.5 bg-white hover:bg-slate-50 text-[#334155] border border-[#CBD5E1] text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
+            onClick={onOpenCdpSegments}
+            className="px-4 py-2.5 bg-white hover:bg-slate-50 text-[#334155] border border-[#CBD5E1] text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
-            <DollarSign className="w-4 h-4 text-[#1473E6]" />
-            <span>View Cost &amp; Payouts in Admin Panel</span>
+            <Layers className="w-4 h-4 text-[#1473E6]" />
+            <span>Open CDP Segment</span>
           </button>
           <button
             type="button"
@@ -367,7 +518,7 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
             }}
             className="px-4 py-2.5 text-xs font-semibold text-[#64748B] hover:text-[#1E2229] cursor-pointer"
           >
-            Start Another Buyer Onboarding
+            Create Another PACT
           </button>
         </div>
       </div>
@@ -375,33 +526,33 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
   }
 
   return (
-    <div className="max-w-4xl mx-auto space-y-5">
-      {/* Clean Onboarding Banner + Step Progress */}
+    <div className="space-y-5">
+      {/* HERO BANNER + CLEAN 6-STEP PROGRESS STRIP */}
       <div className="bg-white rounded-2xl border border-[#E1E5EA] shadow-2xs overflow-hidden">
         <div className="bg-gradient-to-r from-[#1473E6] via-[#0F58B8] to-[#0A3D82] px-6 py-5 text-white">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold bg-white/15 border border-white/25 px-2.5 py-0.5 rounded-full mb-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-sky-200" />
-                <span>Data Buyer Onboarding · PACT</span>
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-sky-200 mb-1">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Outcome-Guaranteed Data Exchange · PACT</span>
               </div>
               <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
-                Set Up Your Data Pact in 5 Simple Steps
+                Set Up Your Guaranteed Data PACT
               </h1>
               <p className="text-xs sm:text-sm text-blue-100 mt-1">
-                Tell us about your business and what audience signals you need. We&apos;ll match the right privacy-safe packs and show exact costs upfront.
+                Answer one quick step at a time—we&apos;ll verify historic feasibility before you launch.
               </p>
             </div>
-            <div className="bg-white/10 border border-white/20 rounded-xl px-4 py-2.5 text-center shrink-0">
-              <div className="text-[11px] text-blue-100">Current Progress</div>
-              <div className="text-lg font-bold text-white">Step {step} of 5</div>
+            <div className="bg-white/10 border border-white/20 rounded-xl px-4 py-2 text-center shrink-0">
+              <div className="text-[11px] text-blue-100">Progress</div>
+              <div className="text-lg font-bold text-white tabular-nums">Step {step} of 6</div>
             </div>
           </div>
         </div>
 
-        {/* Clean Horizontal Stepper */}
-        <div className="px-5 py-3.5 bg-[#F8FAFC] border-t border-[#E5E9F0]">
-          <div className="grid grid-cols-5 gap-2">
+        {/* Clean 6-Step Non-Truncated Stepper */}
+        <div className="px-5 py-3 bg-[#F8FAFC] border-t border-[#E5E9F0]">
+          <div className="grid grid-cols-3 lg:grid-cols-6 gap-2">
             {wizardSteps.map((s) => {
               const isCurrent = step === s.num;
               const isPast = step > s.num;
@@ -422,7 +573,7 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
                   }`}
                 >
                   <span
-                    className={`w-6 h-6 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 ${
+                    className={`w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 ${
                       isCurrent
                         ? 'bg-[#1473E6] text-white'
                         : isPast
@@ -430,9 +581,9 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
                         : 'bg-slate-200 text-[#64748B]'
                     }`}
                   >
-                    {isPast ? <Check className="w-3.5 h-3.5" /> : s.num}
+                    {isPast ? <Check className="w-3 h-3" /> : s.num}
                   </span>
-                  <span className="text-xs font-semibold truncate hidden sm:inline">{s.label}</span>
+                  <span className="text-xs font-semibold whitespace-nowrap">{s.label}</span>
                 </button>
               );
             })}
@@ -440,683 +591,773 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
         </div>
       </div>
 
-      {/* STEP CONTENT CARD — ONLY 1 STEP SHOWN AT A TIME */}
-      <div className="bg-white rounded-2xl border border-[#E1E5EA] shadow-2xs overflow-hidden">
-        {/* ================= STEP 1: ABOUT YOU & GOAL ================= */}
-        {step === 1 && (
-          <div className="p-6 sm:p-7 space-y-6">
-            <div>
-              <div className="text-xs font-bold uppercase tracking-wider text-[#1473E6]">
-                Step 1 · Buyer Details
-              </div>
-              <h2 className="text-lg font-bold text-[#1E2229] mt-0.5">
-                Tell us who is buying data and your main goal
-              </h2>
-              <p className="text-xs text-[#64748B] mt-0.5">
-                This helps us tailor the right audience packs and fee transparency rules for your team.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      {/* 2-COLUMN WORKSPACE: LEFT (~65%) FOCUSED STEP + RIGHT (~35%) PROGRESSIVE SUMMARY */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* LEFT COLUMN (~65%) */}
+        <div className="lg:col-span-8 bg-white rounded-2xl border border-[#E1E5EA] shadow-2xs overflow-hidden">
+          {/* ================= STEP 1: ABOUT YOU ================= */}
+          {step === 1 && (
+            <div className="p-6 sm:p-7 space-y-6">
               <div>
-                <label className="block text-base font-bold text-[#0A2540] mb-1.5">
-                  Your Name
-                </label>
-                <input
-                  type="text"
-                  value={answers.buyerName}
-                  onChange={(e) => setAnswers((p) => ({ ...p, buyerName: e.target.value }))}
-                  placeholder="e.g., Sarah Jenkins"
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#CBD5E1] focus:outline-none focus:border-[#1473E6]"
-                />
+                <div className="text-xs font-bold uppercase tracking-wider text-[#1473E6]">
+                  Step 1 · About You
+                </div>
+                <h2 className="text-lg font-bold text-[#1E2229] mt-0.5">
+                  Who is setting up this data pact?
+                </h2>
+                <p className="text-xs text-[#64748B] mt-1">
+                  Start with your team details and industry. We&apos;ll tailor the rest step by step.
+                </p>
               </div>
-              <div>
-                <label className="block text-base font-bold text-[#0A2540] mb-1.5">
-                  Your Role
-                </label>
-                <input
-                  type="text"
-                  value={answers.buyerRole}
-                  onChange={(e) => setAnswers((p) => ({ ...p, buyerRole: e.target.value }))}
-                  placeholder="e.g., Growth Marketing Lead"
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#CBD5E1] focus:outline-none focus:border-[#1473E6]"
-                />
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-[#0A2540] mb-1.5">
+                    Company / Brand Name <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={answers.companyName}
+                    onChange={(e) => setAnswers((p) => ({ ...p, companyName: e.target.value }))}
+                    placeholder="e.g., UrbanCart Retail"
+                    className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#CBD5E1] focus:outline-none focus:border-[#1473E6]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#0A2540] mb-1.5">
+                    Business Category <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    value={answers.businessType}
+                    onChange={(e) => setAnswers((p) => ({ ...p, businessType: e.target.value }))}
+                    className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#CBD5E1] bg-white focus:outline-none focus:border-[#1473E6]"
+                  >
+                    {BUSINESS_TYPES.map((type) => (
+                      <option key={type} value={type}>
+                        {type}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#0A2540] mb-1.5">
+                    Your Name
+                  </label>
+                  <input
+                    type="text"
+                    value={answers.buyerName}
+                    onChange={(e) => setAnswers((p) => ({ ...p, buyerName: e.target.value }))}
+                    placeholder="e.g., Sarah Jenkins"
+                    className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#CBD5E1] focus:outline-none focus:border-[#1473E6]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#0A2540] mb-1.5">
+                    Your Role
+                  </label>
+                  <input
+                    type="text"
+                    value={answers.buyerRole}
+                    onChange={(e) => setAnswers((p) => ({ ...p, buyerRole: e.target.value }))}
+                    placeholder="e.g., Growth Marketing Lead"
+                    className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#CBD5E1] focus:outline-none focus:border-[#1473E6]"
+                  />
+                </div>
               </div>
-              <div>
-                <label className="block text-base font-bold text-[#0A2540] mb-1.5">
-                  Company / Brand Name <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={answers.companyName}
-                  onChange={(e) => setAnswers((p) => ({ ...p, companyName: e.target.value }))}
-                  placeholder="e.g., UrbanCart Retail"
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#CBD5E1] focus:outline-none focus:border-[#1473E6]"
-                />
+
+              <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-between">
+                <span className="text-xs font-medium text-[#64748B]">Step 1 of 6</span>
+                <button
+                  type="button"
+                  disabled={!canProceedStep1}
+                  onClick={() => setStep(2)}
+                  className="px-5 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-45 text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <span>Next: Choose Goal</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
               </div>
             </div>
+          )}
 
-            <div>
-              <label className="block text-base font-bold text-[#0A2540] mb-2">
-                What best describes your business? <span className="text-rose-500">*</span>
-              </label>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                {BUSINESS_TYPES.map((type) => {
-                  const selected = answers.businessType === type;
-                  return (
-                    <button
-                      key={type}
-                      type="button"
-                      onClick={() => setAnswers((p) => ({ ...p, businessType: type }))}
-                      className={`px-3.5 py-2.5 rounded-xl border text-left text-xs font-semibold flex items-center gap-2 transition-all cursor-pointer ${
-                        selected
-                          ? 'bg-[#EFF6FF] border-[#1473E6] text-[#1473E6] ring-1 ring-[#1473E6]/20'
-                          : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#334155] hover:bg-slate-100'
-                      }`}
-                    >
-                      <Building2 className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">{type}</span>
-                    </button>
-                  );
-                })}
+          {/* ================= STEP 2: CAMPAIGN GOAL ================= */}
+          {step === 2 && (
+            <div className="p-6 sm:p-7 space-y-6">
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wider text-[#1473E6]">
+                  Step 2 · Campaign Goal
+                </div>
+                <h2 className="text-lg font-bold text-[#1E2229] mt-0.5">
+                  What is your main goal for this data pact?
+                </h2>
+                <p className="text-xs text-[#64748B] mt-1">
+                  Pick one primary objective—we&apos;ll pre-select the best outcome guarantee in Step 4.
+                </p>
               </div>
-            </div>
 
-            <div>
-              <label className="block text-base font-bold text-[#0A2540] mb-2">
-                What is your main goal for this data pact? <span className="text-rose-500">*</span>
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 {BUYER_GOALS.map((goal) => {
                   const selected = answers.primaryGoal === goal.label;
                   return (
                     <button
                       key={goal.label}
                       type="button"
-                      onClick={() => setAnswers((p) => ({ ...p, primaryGoal: goal.label }))}
-                      className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
-                        selected
-                          ? 'bg-[#EFF6FF] border-[#1473E6] ring-1 ring-[#1473E6]/20'
-                          : 'bg-white border-[#E2E8F0] hover:border-[#94A3B8]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className={`text-xs font-bold ${selected ? 'text-[#1473E6]' : 'text-[#1E2229]'}`}>
-                          {goal.label}
-                        </span>
-                        {selected && <CheckCircle2 className="w-4 h-4 text-[#1473E6]" />}
-                      </div>
-                      <p className="text-[11px] text-[#64748B] mt-1">{goal.hint}</p>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-between">
-              <span className="text-xs text-[#64748B]">Step 1 of 5</span>
-              <button
-                type="button"
-                disabled={!canProceedStep1}
-                onClick={() => setStep(2)}
-                className="px-5 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-45 text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer"
-              >
-                <span>Next: Choose Data Pack Needs</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* ================= STEP 2: WHAT DATA PACKS YOU WANT ================= */}
-        {step === 2 && (
-          <div className="p-6 sm:p-7 space-y-6">
-            <div>
-              <div className="text-xs font-bold uppercase tracking-wider text-[#1473E6]">
-                Step 2 · Audience Signals
-              </div>
-              <h2 className="text-lg font-bold text-[#1E2229] mt-0.5">
-                What kind of buyers do you want in your data packs?
-              </h2>
-              <p className="text-xs text-[#64748B] mt-0.5">
-                Select one or more audience interests below, plus your preferred size and region.
-              </p>
-            </div>
-
-            <div>
-              <label className="block text-base font-bold text-[#0A2540] mb-2">
-                Select audience types you want ({answers.wantedCategories.length} selected){' '}
-                <span className="text-rose-500">*</span>
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {PACK_INTEREST_OPTIONS.map((opt) => {
-                  const selected = answers.wantedCategories.includes(opt.category);
-                  return (
-                    <button
-                      key={opt.category}
-                      type="button"
-                      onClick={() => toggleCategory(opt.category)}
-                      className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      onClick={() => handleSelectGoal(goal)}
+                      className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
                         selected
                           ? 'bg-[#EFF6FF] border-[#1473E6] ring-1 ring-[#1473E6]/20'
                           : 'bg-white border-[#E2E8F0] hover:border-[#94A3B8]'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className={`text-xs font-bold ${selected ? 'text-[#1473E6]' : 'text-[#1E2229]'}`}>
-                          {opt.title}
-                        </span>
                         <span
-                          className={`w-4 h-4 rounded flex items-center justify-center border ${
-                            selected
-                              ? 'bg-[#1473E6] border-[#1473E6] text-white'
-                              : 'border-[#CBD5E1] bg-white'
+                          className={`text-sm font-bold ${
+                            selected ? 'text-[#1473E6]' : 'text-[#1E2229]'
                           }`}
                         >
-                          {selected && <Check className="w-3 h-3" />}
+                          {goal.label}
                         </span>
+                        {selected && <CheckCircle2 className="w-4 h-4 text-[#1473E6] shrink-0" />}
                       </div>
-                      <p className="text-[11px] text-[#64748B] mt-1">{opt.hint}</p>
+                      <p className="text-xs text-[#64748B] mt-1.5 leading-relaxed">{goal.hint}</p>
                     </button>
                   );
                 })}
               </div>
-            </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-base font-bold text-[#0A2540] mb-2">
-                  Target Audience Size Needed
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { id: 'starter' as const, label: 'Starter', range: '50k – 150k' },
-                    { id: 'growth' as const, label: 'Growth', range: '150k – 300k' },
-                    { id: 'scale' as const, label: 'Scale', range: '300k+ people' },
-                  ].map((sz) => {
-                    const active = answers.audienceSizeTier === sz.id;
+              <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setStep(1)}
+                  className="px-4 py-2 bg-white hover:bg-slate-100 text-[#334155] border border-[#CBD5E1] text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!canProceedStep2}
+                  onClick={() => setStep(3)}
+                  className="px-5 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-45 text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <span>Next: Choose Audience</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* ================= STEP 3: AUDIENCE & REGION ================= */}
+          {step === 3 && (
+            <div className="p-6 sm:p-7 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-bold uppercase tracking-wider text-[#1473E6]">
+                    Step 3 · Audience &amp; Region
+                  </div>
+                  <h2 className="text-lg font-bold text-[#1E2229] mt-0.5">
+                    Pick a consent-verified audience pack
+                  </h2>
+                </div>
+
+                <div className="sm:w-52">
+                  <label className="block text-[11px] font-bold text-[#64748B] mb-1">
+                    Target Region
+                  </label>
+                  <select
+                    value={answers.region}
+                    onChange={(e) => setAnswers((p) => ({ ...p, region: e.target.value }))}
+                    className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-[#CBD5E1] bg-white focus:outline-none focus:border-[#1473E6]"
+                  >
+                    <option value="United States">United States</option>
+                    <option value="Europe (GDPR)">Europe (GDPR Compliant)</option>
+                    <option value="India">India</option>
+                    <option value="Global Multi-Region">Global Multi-Region</option>
+                  </select>
+                </div>
+              </div>
+
+              {packs.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[#CBD5E1] p-8 text-center space-y-2.5">
+                  <div className="text-sm font-bold text-[#1E2229]">No Data Packs Available</div>
+                  <p className="text-xs text-[#64748B]">
+                    Turn Demo Data On in the header or create a pack in the Backend Admin Panel.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onOpenAdminPanel}
+                    className="px-4 py-2 bg-[#1473E6] text-white text-xs font-semibold rounded-lg cursor-pointer"
+                  >
+                    Open Backend Admin Panel
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {packs.map((pack) => {
+                    const active = selectedPack?.id === pack.id;
                     return (
                       <button
-                        key={sz.id}
+                        key={pack.id}
                         type="button"
-                        onClick={() => setAnswers((p) => ({ ...p, audienceSizeTier: sz.id }))}
-                        className={`p-2.5 rounded-xl border text-center cursor-pointer ${
+                        onClick={() => setAnswers((p) => ({ ...p, selectedPackId: pack.id }))}
+                        className={`w-full p-4 rounded-xl border text-left transition-all cursor-pointer ${
                           active
-                            ? 'bg-[#EFF6FF] border-[#1473E6] text-[#1473E6]'
-                            : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#334155]'
+                            ? 'bg-[#EFF6FF] border-[#1473E6] ring-1 ring-[#1473E6]/20'
+                            : 'bg-white border-[#E2E8F0] hover:border-[#94A3B8]'
                         }`}
                       >
-                        <div className="text-xs font-bold">{sz.label}</div>
-                        <div className="text-[10px] opacity-80">{sz.range}</div>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div className="space-y-0.5">
+                            <div className="text-sm font-bold text-[#1E2229]">
+                              {pack.name}
+                            </div>
+                            <p className="text-xs text-[#475569]">{pack.description}</p>
+                          </div>
+                          <div className="shrink-0 text-left sm:text-right">
+                            <span className="text-xs font-bold text-[#1473E6] tabular-nums inline-flex items-center gap-1">
+                              <Users className="w-3.5 h-3.5" />
+                              {pack.audienceCount.toLocaleString()}
+                            </span>
+                            <div className="text-[11px] text-[#64748B]">{pack.category}</div>
+                          </div>
+                        </div>
                       </button>
                     );
                   })}
                 </div>
-              </div>
+              )}
 
-              <div>
-                <label className="block text-base font-bold text-[#0A2540] mb-2">
-                  Primary Target Region
-                </label>
-                <select
-                  value={answers.region}
-                  onChange={(e) => setAnswers((p) => ({ ...p, region: e.target.value }))}
-                  className="w-full px-3 py-2.5 text-sm rounded-xl border border-[#CBD5E1] focus:outline-none focus:border-[#1473E6] bg-white"
+              {/* Quiet Inline Match Preview */}
+              {selectedPack && (
+                <div className="flex items-center justify-between text-xs px-1 text-[#334155]">
+                  <span className="flex items-center gap-1.5 text-emerald-700 font-semibold">
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>
+                      ~{matchPreviewCount.toLocaleString()} consent-verified profiles ready in{' '}
+                      {answers.region}
+                    </span>
+                  </span>
+                  <span className="text-[#64748B]">Hashed Email · XDM Enforced</span>
+                </div>
+              )}
+
+              <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setStep(2)}
+                  className="px-4 py-2 bg-white hover:bg-slate-100 text-[#334155] border border-[#CBD5E1] text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
                 >
-                  <option value="United States">United States</option>
-                  <option value="India">India</option>
-                  <option value="Europe (GDPR)">Europe (GDPR Compliant)</option>
-                  <option value="Global Multi-Region">Global Multi-Region</option>
-                </select>
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!canProceedStep3}
+                  onClick={() => setStep(4)}
+                  className="px-5 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-45 text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <span>Next: Set Guarantee</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
               </div>
             </div>
+          )}
 
-            <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => setStep(1)}
-                className="px-4 py-2 bg-white hover:bg-slate-100 text-[#334155] border border-[#CBD5E1] text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back</span>
-              </button>
-              <button
-                type="button"
-                disabled={!canProceedStep2}
-                onClick={() => setStep(3)}
-                className="px-5 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-45 text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer"
-              >
-                <span>Next: Budget &amp; Privacy Rules</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* ================= STEP 3: BUDGET, PRICING & PRIVACY ================= */}
-        {step === 3 && (
-          <div className="p-6 sm:p-7 space-y-6">
-            <div>
-              <div className="text-xs font-bold uppercase tracking-wider text-[#1473E6]">
-                Step 3 · Pricing &amp; Transparency Rules
+          {/* ================= STEP 4: GUARANTEE & TARGET ================= */}
+          {step === 4 && (
+            <div className="p-6 sm:p-7 space-y-5">
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wider text-[#1473E6]">
+                  Step 4 · Guarantee &amp; Target
+                </div>
+                <h2 className="text-lg font-bold text-[#1E2229] mt-0.5">
+                  Choose what outcome you want guaranteed
+                </h2>
               </div>
-              <h2 className="text-lg font-bold text-[#1E2229] mt-0.5">
-                Set your budget, fee limits, and privacy rules
-              </h2>
-              <p className="text-xs text-[#64748B] mt-0.5">
-                PACT enforces these rules so you never overpay middlemen or use unverified data.
-              </p>
-            </div>
 
-            <div>
-              <label className="block text-base font-bold text-[#0A2540] mb-2">
-                How do you prefer to pay for audience data?
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {[
-                  {
-                    model: 'Flat Fee' as const,
-                    title: 'Flat Fee Pack',
-                    desc: 'Pay one predictable upfront price for full campaign use.',
-                  },
-                  {
-                    model: 'CPM' as const,
-                    title: 'Cost per 1,000 Ads (CPM)',
-                    desc: 'Pay only based on how many ad impressions you actually run.',
-                  },
-                ].map((item) => {
-                  const selected = answers.preferredPricing === item.model;
+              {/* 3 Clean Outcome Cards */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {OUTCOME_CARDS.map((card) => {
+                  const selected = answers.outcomeType === card.type;
                   return (
                     <button
-                      key={item.model}
+                      key={card.type}
                       type="button"
-                      onClick={() => setAnswers((p) => ({ ...p, preferredPricing: item.model }))}
-                      className={`p-3.5 rounded-xl border text-left cursor-pointer ${
+                      onClick={() => handleSelectOutcome(card)}
+                      className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
                         selected
                           ? 'bg-[#EFF6FF] border-[#1473E6] ring-1 ring-[#1473E6]/20'
                           : 'bg-white border-[#E2E8F0] hover:border-[#94A3B8]'
                       }`}
                     >
-                      <div className="flex items-center justify-between">
-                        <span className={`text-xs font-bold ${selected ? 'text-[#1473E6]' : 'text-[#1E2229]'}`}>
-                          {item.title}
+                      <div className="flex items-center justify-between gap-1">
+                        <span
+                          className={`text-sm font-bold ${
+                            selected ? 'text-[#1473E6]' : 'text-[#1E2229]'
+                          }`}
+                        >
+                          {card.title}
                         </span>
-                        {selected && <CheckCircle2 className="w-4 h-4 text-[#1473E6]" />}
+                        {selected && <CheckCircle2 className="w-4 h-4 text-[#1473E6] shrink-0" />}
                       </div>
-                      <p className="text-[11px] text-[#64748B] mt-1">{item.desc}</p>
+                      <p className="text-xs text-[#64748B] mt-1 leading-relaxed">{card.subtitle}</p>
                     </button>
                   );
                 })}
               </div>
-            </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-base font-bold text-[#0A2540] mb-1.5">
-                  Planned Total Campaign Budget ($)
-                </label>
-                <input
-                  type="number"
-                  min={1000}
-                  step={500}
-                  value={answers.campaignBudget}
-                  onChange={(e) =>
-                    setAnswers((p) => ({ ...p, campaignBudget: Number(e.target.value) || 0 }))
-                  }
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#CBD5E1] focus:outline-none focus:border-[#1473E6]"
-                />
-                <div className="flex flex-wrap gap-1.5 mt-2">
-                  {[5000, 12000, 25000, 50000].map((amt) => (
-                    <button
-                      key={amt}
-                      type="button"
-                      onClick={() => setAnswers((p) => ({ ...p, campaignBudget: amt }))}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border cursor-pointer ${
-                        answers.campaignBudget === amt
-                          ? 'bg-[#1473E6] text-white border-[#1473E6]'
-                          : 'bg-[#F8FAFC] text-[#475569] border-[#E2E8F0]'
-                      }`}
-                    >
-                      ${amt.toLocaleString()}
-                    </button>
-                  ))}
+              {/* Target Volume + Duration */}
+              <div className="rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-4 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-[#0A2540]">Target Volume</div>
+                    <div className="text-[11px] text-[#64748B] capitalize">
+                      {outcomeConfig.unitLabel}
+                    </div>
+                  </div>
+                  <div className="text-xl font-extrabold text-[#1473E6] tabular-nums">
+                    {answers.targetVolume.toLocaleString()}
+                  </div>
                 </div>
-              </div>
 
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-base font-bold text-[#0A2540]">
-                    Max Ad / Middleman Fee Limit
-                  </label>
-                  <span className="text-sm font-bold text-[#1473E6]">{answers.maxMiddlemanPct}% max</span>
-                </div>
                 <input
                   type="range"
-                  min={8}
-                  max={25}
-                  value={answers.maxMiddlemanPct}
+                  min={outcomeConfig.min}
+                  max={outcomeConfig.max}
+                  step={outcomeConfig.step}
+                  value={answers.targetVolume}
                   onChange={(e) =>
-                    setAnswers((p) => ({ ...p, maxMiddlemanPct: Number(e.target.value) }))
+                    setAnswers((p) => ({ ...p, targetVolume: Number(e.target.value) }))
                   }
-                  className="w-full accent-[#1473E6] mt-2"
+                  className="w-full accent-[#1473E6]"
                 />
-                <p className="text-[11px] text-[#64748B] mt-1.5">
-                  Keeps at least <strong>{100 - answers.maxMiddlemanPct}%</strong> of your budget for data + actual ads.
-                </p>
-              </div>
-            </div>
 
-            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 space-y-2.5">
-              <div className="text-base font-bold text-[#0A2540] flex items-center gap-1.5">
-                <Lock className="w-4 h-4 text-[#1473E6]" />
-                <span>Privacy &amp; Cost Safeguards</span>
-              </div>
-              <label className="flex items-center gap-2.5 text-sm font-medium text-[#1E2229] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={answers.requireOptInConsent}
-                  onChange={(e) =>
-                    setAnswers((p) => ({ ...p, requireOptInConsent: e.target.checked }))
-                  }
-                  className="rounded border-[#CBD5E1] text-[#1473E6]"
-                />
-                <span>Only include records with verified customer opt-in permission</span>
-              </label>
-              <label className="flex items-center gap-2.5 text-sm font-medium text-[#1E2229] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={answers.privacySafeOnly}
-                  onChange={(e) =>
-                    setAnswers((p) => ({ ...p, privacySafeOnly: e.target.checked }))
-                  }
-                  className="rounded border-[#CBD5E1] text-[#1473E6]"
-                />
-                <span>Privacy-Safe Delivery only (never expose names, emails, or phone numbers)</span>
-              </label>
-              <label className="flex items-center gap-2.5 text-sm font-medium text-[#1E2229] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={answers.autoBlockHighFees}
-                  onChange={(e) =>
-                    setAnswers((p) => ({ ...p, autoBlockHighFees: e.target.checked }))
-                  }
-                  className="rounded border-[#CBD5E1] text-[#1473E6]"
-                />
-                <span>Alert me in PACT if middleman fees exceed my {answers.maxMiddlemanPct}% limit</span>
-              </label>
-            </div>
-
-            <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => setStep(2)}
-                className="px-4 py-2 bg-white hover:bg-slate-100 text-[#334155] border border-[#CBD5E1] text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back</span>
-              </button>
-              <button
-                type="button"
-                disabled={!canProceedStep3}
-                onClick={goToStep4}
-                className="px-5 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-45 text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer"
-              >
-                <span>Next: See Matched Data Packs</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* ================= STEP 4: PICK MATCHED PACK & DELIVERY ================= */}
-        {step === 4 && (
-          <div className="p-6 sm:p-7 space-y-6">
-            <div>
-              <div className="text-xs font-bold uppercase tracking-wider text-[#1473E6]">
-                Step 4 · Recommended iDataProvider Packs
-              </div>
-              <h2 className="text-lg font-bold text-[#1E2229] mt-0.5">
-                Pick a matched audience pack and where to deliver it
-              </h2>
-              <p className="text-xs text-[#64748B] mt-0.5">
-                Ranked based on your goals ({answers.primaryGoal}) and preferred signals.
-              </p>
-            </div>
-
-            {matchedPacks.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[#CBD5E1] p-8 text-center space-y-2.5">
-                <div className="text-sm font-bold text-[#1E2229]">No Data Packs Available Yet</div>
-                <p className="text-xs text-[#64748B]">
-                  Turn Demo Data On at the top or open the Backend Admin Panel to package a new iDataProvider pack.
-                </p>
-                <button
-                  type="button"
-                  onClick={onOpenAdminPanel}
-                  className="px-4 py-2 bg-[#1473E6] text-white text-xs font-semibold rounded-lg cursor-pointer"
-                >
-                  Open Backend Admin Panel
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {matchedPacks.slice(0, 4).map(({ pack, score }, idx) => {
-                  const isSelected = selectedPack?.id === pack.id;
-                  const isTopMatch = idx === 0 && score >= 50;
-                  return (
-                    <button
-                      key={pack.id}
-                      type="button"
-                      onClick={() => setAnswers((p) => ({ ...p, selectedPackId: pack.id }))}
-                      className={`w-full p-4 rounded-xl border text-left transition-all cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#EFF6FF]/70 border-[#1473E6] ring-2 ring-[#1473E6]/15'
-                          : 'bg-white border-[#E2E8F0] hover:border-[#94A3B8]'
-                      }`}
-                    >
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <div className="space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-bold text-[#1E2229]">{pack.name}</span>
-                            {isTopMatch && (
-                              <span className="text-[10px] font-bold bg-[#1473E6] text-white px-2 py-0.5 rounded-full">
-                                Best Match
-                              </span>
-                            )}
-                            <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
-                              <ShieldCheck className="w-3 h-3" />
-                              Privacy-Safe
-                            </span>
-                          </div>
-                          <p className="text-xs text-[#475569]">{pack.description}</p>
-                        </div>
-
-                        <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
-                          <div className="text-sm font-bold text-[#1473E6]">
-                            {pack.pricingModel === 'Flat Fee'
-                              ? `$${pack.price.toLocaleString()} flat`
-                              : `$${pack.price.toFixed(2)} / 1k ads`}
-                          </div>
-                          <div className="text-[11px] text-[#64748B] flex items-center gap-1">
-                            <Users className="w-3 h-3" />
-                            <span>{pack.audienceCount.toLocaleString()} people</span>
-                          </div>
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-              <div>
-                <label className="block text-base font-bold text-[#0A2540] mb-1.5">
-                  Campaign Name <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={answers.campaignName}
-                  onChange={(e) => setAnswers((p) => ({ ...p, campaignName: e.target.value }))}
-                  placeholder="e.g., Holiday Shoppers Growth"
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#CBD5E1] focus:outline-none focus:border-[#1473E6]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-base font-bold text-[#0A2540] mb-1.5">
-                  Deliver Pack Into
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {DELIVERY_CHANNELS.map((ch) => {
-                    const active = answers.deliveryTargets.includes(ch);
-                    return (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {outcomeConfig.presets.map((val) => (
                       <button
-                        key={ch}
+                        key={val}
                         type="button"
-                        onClick={() => toggleDeliveryTarget(ch)}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
-                          active
-                            ? 'bg-[#EFF6FF] text-[#1473E6] border-[#1473E6]'
-                            : 'bg-[#F8FAFC] text-[#475569] border-[#E2E8F0]'
+                        onClick={() => setAnswers((p) => ({ ...p, targetVolume: val }))}
+                        className={`px-2.5 py-1 rounded-md text-xs font-semibold border cursor-pointer tabular-nums ${
+                          answers.targetVolume === val
+                            ? 'bg-[#1473E6] text-white border-[#1473E6]'
+                            : 'bg-white text-[#475569] border-[#CBD5E1]'
                         }`}
                       >
-                        {ch}
+                        {val.toLocaleString()}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-semibold text-[#475569] mr-1">Duration:</span>
+                    {([14, 30, 60] as const).map((days) => (
+                      <button
+                        key={days}
+                        type="button"
+                        onClick={() => setAnswers((p) => ({ ...p, durationDays: days }))}
+                        className={`px-2.5 py-1 rounded-md text-xs font-semibold border cursor-pointer tabular-nums ${
+                          answers.durationDays === days
+                            ? 'bg-[#1E2229] text-white border-[#1E2229]'
+                            : 'bg-white text-[#475569] border-[#CBD5E1]'
+                        }`}
+                      >
+                        {days}d
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Clean Single Cost & Protection Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs">
+                <div>
+                  <span className="text-[#64748B]">Estimated Budget: </span>
+                  <strong className="text-sm text-[#1E2229] tabular-nums">
+                    ${guaranteeEconomics.totalBudget.toLocaleString()}
+                  </strong>
+                  <span className="text-[#64748B] tabular-nums">
+                    {' '}
+                    (~${guaranteeEconomics.unitCost.toFixed(2)}/outcome)
+                  </span>
+                </div>
+                <div className="text-emerald-700 font-semibold">
+                  Protected by automatic pro-rata make-good credits
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setStep(3)}
+                  className="px-4 py-2 bg-white hover:bg-slate-100 text-[#334155] border border-[#CBD5E1] text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!canProceedStep4}
+                  onClick={goToStep5Feasibility}
+                  className="px-5 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-45 text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <span>Next: Verify Feasibility</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* ================= STEP 5: DEDICATED HISTORIC FEASIBILITY CHECK ================= */}
+          {step === 5 && selectedPack && feasibilityAnalysis && (
+            <div className="p-6 sm:p-7 space-y-5">
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wider text-[#1473E6]">
+                  Step 5 · Historic Feasibility Check
+                </div>
+                <h2 className="text-lg font-bold text-[#1E2229] mt-0.5">
+                  Verifying your target against historic past PACT data
+                </h2>
+              </div>
+
+              <PactFeasibilityVerifier
+                phase={feasibilityPhase}
+                analysis={feasibilityAnalysis}
+                targetVolume={answers.targetVolume}
+                unitLabel={outcomeConfig.unitLabel}
+                durationDays={answers.durationDays}
+                matchPreviewCount={matchPreviewCount}
+                selectedPackName={selectedPack.name}
+                historicCount={campaigns.length}
+                onRunCheck={() => setFeasibilityPhase('checking')}
+                onCompleteCheck={handleCompleteFeasibilityCheck}
+                onApplyFeasibleTarget={handleApplyFeasibleTarget}
+                onExtendDuration={handleExtendDuration}
+              />
+
+              <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => setStep(4)}
+                  className="px-4 py-2 bg-white hover:bg-slate-100 text-[#334155] border border-[#CBD5E1] text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!isFeasibilityPassing}
+                  onClick={() => setStep(6)}
+                  className="px-5 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-45 text-white text-xs font-bold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <span>
+                    {feasibilityPhase === 'checking'
+                      ? 'Verifying Historic Data...'
+                      : 'Next: Select Platforms & Launch'}
+                  </span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* ================= STEP 6: PLATFORMS & LAUNCH ================= */}
+          {step === 6 && selectedPack && (
+            <div className="p-6 sm:p-7 space-y-5">
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wider text-[#1473E6]">
+                  Step 6 · Platforms &amp; Launch
+                </div>
+                <h2 className="text-lg font-bold text-[#1E2229] mt-0.5">
+                  Choose where to activate and launch your PACT
+                </h2>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-[#0A2540] mb-1.5">
+                    Campaign Name <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={answers.campaignName}
+                    onChange={(e) => setAnswers((p) => ({ ...p, campaignName: e.target.value }))}
+                    placeholder="e.g., Q4 Guaranteed Customer Growth"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#CBD5E1] focus:outline-none focus:border-[#1473E6]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#0A2540] mb-1.5">
+                    Conversion Signal Source
+                  </label>
+                  <select
+                    value={answers.conversionSignal}
+                    onChange={(e) => setAnswers((p) => ({ ...p, conversionSignal: e.target.value }))}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-[#CBD5E1] bg-white focus:outline-none focus:border-[#1473E6]"
+                  >
+                    {CONVERSION_SIGNALS.map((sig) => (
+                      <option key={sig} value={sig}>
+                        {sig}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#0A2540] mb-2">
+                  Activation Platforms
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {DESTINATION_OPTIONS.map((dest) => {
+                    const active = answers.deliveryTargets.includes(dest);
+                    return (
+                      <button
+                        key={dest}
+                        type="button"
+                        onClick={() => toggleDestination(dest)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#EFF6FF] text-[#1473E6] border-[#1473E6]'
+                            : 'bg-[#F8FAFC] text-[#475569] border-[#E2E8F0] hover:border-[#94A3B8]'
+                        }`}
+                      >
+                        {dest}
                       </button>
                     );
                   })}
                 </div>
               </div>
+
+              {/* Clean Single-Row Budget Transparency Summary */}
+              <div className="rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div>
+                  <span className="text-[#64748B]">Working Media: </span>
+                  <strong className="text-emerald-700 tabular-nums">
+                    ${guaranteeEconomics.workingMedia.toLocaleString()}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-[#64748B]">Data Fee: </span>
+                  <strong className="text-[#1473E6] tabular-nums">
+                    ${guaranteeEconomics.dataFee.toLocaleString()}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-[#64748B]">Fee Cap: </span>
+                  <strong className="text-[#1E2229] tabular-nums">
+                    {guaranteeEconomics.middlemanPct}%
+                  </strong>
+                </div>
+              </div>
+
+              {/* COLLAPSED-BY-DEFAULT ACCORDION: Attribution & SLA Exclusions */}
+              <div className="rounded-xl border border-[#E2E8F0] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowSlaAccordion((v) => !v)}
+                  className="w-full px-4 py-3 bg-[#F8FAFC] hover:bg-slate-100 flex items-center justify-between text-xs font-bold text-[#1E2229] cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Lock className="w-3.5 h-3.5 text-[#1473E6]" />
+                    <span>Attribution &amp; SLA Terms</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[#64748B] font-medium">
+                    <span>{answers.attributionWindow} · {answers.holdoutPct}% holdout</span>
+                    {showSlaAccordion ? (
+                      <ChevronUp className="w-4 h-4" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4" />
+                    )}
+                  </span>
+                </button>
+
+                {showSlaAccordion && (
+                  <div className="p-4 bg-white border-t border-[#E2E8F0] space-y-3 text-xs text-[#475569]">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-bold text-[#1E2229] mb-1">
+                          Attribution Window
+                        </label>
+                        <select
+                          value={answers.attributionWindow}
+                          onChange={(e) =>
+                            setAnswers((p) => ({
+                              ...p,
+                              attributionWindow: e.target.value as GuaranteeWizardAnswers['attributionWindow'],
+                            }))
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#CBD5E1] bg-white"
+                        >
+                          <option value="7-day click / 1-day view">7-day click / 1-day view</option>
+                          <option value="14-day click / 1-day view">14-day click / 1-day view</option>
+                          <option value="1-day click">1-day click (Strict)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-bold text-[#1E2229] mb-1">
+                          Holdout Baseline
+                        </label>
+                        <select
+                          value={answers.holdoutPct}
+                          onChange={(e) =>
+                            setAnswers((p) => ({
+                              ...p,
+                              holdoutPct: Number(e.target.value) as 5 | 10,
+                            }))
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-[#CBD5E1] bg-white"
+                        >
+                          <option value={10}>10% Randomized Holdout</option>
+                          <option value={5}>5% Randomized Holdout</option>
+                        </select>
+                      </div>
+                    </div>
+                    <p className="leading-relaxed">
+                      Conversion signal endpoints must remain active within a 24-hour heartbeat SLA. Automated pro-rata make-good credits settle if verified pacing trails by &gt;10% with healthy Stage 1 data delivery.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => setStep(5)}
+                  className="px-4 py-2 bg-white hover:bg-slate-100 text-[#334155] border border-[#CBD5E1] text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!canActivateStep6}
+                  onClick={handleActivatePact}
+                  className="px-5 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-45 text-white text-xs font-bold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Rocket className="w-4 h-4" />
+                  <span>Activate Guaranteed PACT</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* RIGHT COLUMN (~35%): PROGRESSIVE SUMMARY CARD (NO NESTED BOX CLUTTER, REVEALS GRADUALLY) */}
+        <div className="lg:col-span-4 lg:sticky lg:top-5 bg-white rounded-2xl border border-[#E1E5EA] shadow-2xs overflow-hidden">
+          <div className="bg-[#EFF6FF] border-b border-[#DBEAFE] px-5 py-3.5">
+            <div className="text-sm font-bold text-[#0A2540]">Your PACT Summary</div>
+            <div className="text-[11px] text-[#475569]">Builds automatically as you go</div>
+          </div>
+
+          <div className="px-5 py-4 divide-y divide-[#EEF2F6]">
+            {/* 1. Buyer & Brand */}
+            <div className="pb-3.5 space-y-0.5">
+              <div className="text-[11px] font-semibold text-[#64748B]">1. Buyer &amp; Brand</div>
+              <div className="text-sm font-bold text-[#1E2229]">
+                {answers.companyName.trim() || 'Not entered yet'}
+              </div>
+              <div className="text-xs text-[#64748B]">
+                {[answers.buyerName.trim(), answers.businessType].filter(Boolean).join(' · ')}
+              </div>
             </div>
 
-            <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => setStep(3)}
-                className="px-4 py-2 bg-white hover:bg-slate-100 text-[#334155] border border-[#CBD5E1] text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back</span>
-              </button>
-              <button
-                type="button"
-                disabled={!canProceedStep4}
-                onClick={() => setStep(5)}
-                className="px-5 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-45 text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer"
-              >
-                <span>Next: Review Costs &amp; Confirm</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+            {/* 2. Goal (shown once step >= 2 or goal chosen) */}
+            <div className="py-3.5 space-y-0.5">
+              <div className="text-[11px] font-semibold text-[#64748B]">2. Campaign Goal</div>
+              {step >= 2 && answers.primaryGoal ? (
+                <div className="text-sm font-bold text-[#1E2229]">{answers.primaryGoal}</div>
+              ) : (
+                <div className="text-xs text-[#94A3B8]">
+                  {step === 2 ? 'Select a goal on the left' : 'Pending Step 2'}
+                </div>
+              )}
+            </div>
+
+            {/* 3. Audience (revealed from Step 3 onward) */}
+            <div className="py-3.5 space-y-0.5">
+              <div className="text-[11px] font-semibold text-[#64748B]">3. Audience &amp; Region</div>
+              {step >= 3 && selectedPack ? (
+                <>
+                  <div className="text-sm font-bold text-[#1E2229]">{selectedPack.name}</div>
+                  <div className="text-xs text-[#475569] tabular-nums">
+                    ~{matchPreviewCount.toLocaleString()} profiles · {answers.region}
+                  </div>
+                </>
+              ) : (
+                <div className="text-xs text-[#94A3B8]">Pending Step 3</div>
+              )}
+            </div>
+
+            {/* 4. Guarantee Target (revealed from Step 4 onward) */}
+            <div className="py-3.5 space-y-1">
+              <div className="text-[11px] font-semibold text-[#64748B]">4. Outcome Guarantee</div>
+              {step >= 4 ? (
+                <>
+                  <div className="text-sm font-bold text-[#1473E6] tabular-nums">
+                    {answers.targetVolume.toLocaleString()} {outcomeConfig.unitLabel}
+                  </div>
+                  <div className="text-xs text-[#475569] tabular-nums">
+                    {answers.durationDays} days · Est. budget ${guaranteeEconomics.totalBudget.toLocaleString()}
+                  </div>
+                  <p className="text-[11px] text-[#64748B] pt-1 leading-relaxed">
+                    {plainEnglishClause}
+                  </p>
+                </>
+              ) : (
+                <div className="text-xs text-[#94A3B8]">Pending Step 4</div>
+              )}
+            </div>
+
+            {/* 5. Historic Feasibility (revealed from Step 5 onward) */}
+            <div className="py-3.5 space-y-0.5">
+              <div className="text-[11px] font-semibold text-[#64748B]">5. Historic Feasibility</div>
+              {step >= 5 && feasibilityPhase === 'result' && feasibilityAnalysis ? (
+                <div
+                  className={`text-xs font-bold tabular-nums ${
+                    feasibilityAnalysis.verdict === 'infeasible'
+                      ? 'text-rose-700'
+                      : feasibilityAnalysis.verdict === 'tight'
+                      ? 'text-amber-700'
+                      : 'text-emerald-700'
+                  }`}
+                >
+                  {feasibilityAnalysis.verdict === 'infeasible'
+                    ? 'Adjustment required'
+                    : `Verified Feasible (${feasibilityAnalysis.utilizationPct}% capacity)`}
+                </div>
+              ) : step === 5 && feasibilityPhase === 'checking' ? (
+                <div className="text-xs font-semibold text-[#1473E6]">
+                  Scanning historic campaigns...
+                </div>
+              ) : (
+                <div className="text-xs text-[#94A3B8]">Pending Step 5</div>
+              )}
+            </div>
+
+            {/* 6. Platforms (revealed on Step 6) */}
+            <div className="py-3.5 space-y-0.5">
+              <div className="text-[11px] font-semibold text-[#64748B]">6. Activation Platforms</div>
+              {step === 6 ? (
+                <div className="text-xs font-semibold text-[#1E2229]">
+                  {answers.deliveryTargets.join(' · ')}
+                </div>
+              ) : (
+                <div className="text-xs text-[#94A3B8]">Pending Step 6</div>
+              )}
+            </div>
+
+            {/* Quiet Unboxed Compliance Line */}
+            <div className="pt-3.5 flex items-center gap-2 text-xs font-semibold text-emerald-700">
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span>XDM Schema &amp; Consent Enforced</span>
             </div>
           </div>
-        )}
-
-        {/* ================= STEP 5: REVIEW & DELIVER ================= */}
-        {step === 5 && selectedPack && costPreview && (
-          <div className="p-6 sm:p-7 space-y-6">
-            <div>
-              <div className="text-xs font-bold uppercase tracking-wider text-[#1473E6]">
-                Step 5 · Final Review &amp; Cost Transparency
-              </div>
-              <h2 className="text-lg font-bold text-[#1E2229] mt-0.5">
-                Review your Data Pact before delivering to your CDP
-              </h2>
-              <p className="text-xs text-[#64748B] mt-0.5">
-                Every fee is shown upfront so you know how much goes to data, platforms, and real ads.
-              </p>
-            </div>
-
-            {/* Summary Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-4 space-y-2">
-                <div className="text-base font-bold text-[#0A2540] flex items-center gap-1.5">
-                  <Target className="w-4 h-4 text-[#1473E6]" />
-                  <span>Buyer &amp; Goal Summary</span>
-                </div>
-                <div className="space-y-1 text-sm text-[#334155]">
-                  <div><strong>Company:</strong> {answers.companyName} ({answers.businessType})</div>
-                  <div><strong>Goal:</strong> {answers.primaryGoal} · {answers.region}</div>
-                  <div><strong>Campaign:</strong> {answers.campaignName}</div>
-                  <div><strong>Deliver To:</strong> {answers.deliveryTargets.join(', ')}</div>
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-4 space-y-2">
-                <div className="text-base font-bold text-[#0A2540] flex items-center gap-1.5">
-                  <Package className="w-4 h-4 text-[#1473E6]" />
-                  <span>Selected Audience Pack</span>
-                </div>
-                <div className="space-y-1 text-sm text-[#334155]">
-                  <div><strong>Pack:</strong> {selectedPack.name}</div>
-                  <div><strong>Audience Size:</strong> {selectedPack.audienceCount.toLocaleString()} people</div>
-                  <div><strong>Privacy Check:</strong> {selectedPack.privacyStatus}</div>
-                  <div>
-                    <strong>Pricing:</strong>{' '}
-                    {selectedPack.pricingModel === 'Flat Fee'
-                      ? `$${selectedPack.price.toLocaleString()} flat`
-                      : `$${selectedPack.price.toFixed(2)} CPM`}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Transparent PACT Cost Split */}
-            <div className="rounded-xl border border-[#BFDBFE] bg-[#EFF6FF]/60 p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-base font-bold text-[#0A2540]">
-                  Upfront PACT Budget Split (${costPreview.budget.toLocaleString()} Total)
-                </span>
-                <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                  No Hidden Markups
-                </span>
-              </div>
-
-              <div className="h-3.5 w-full rounded-full overflow-hidden flex bg-slate-200">
-                <div style={{ width: `${costPreview.dataPct}%` }} className="bg-[#1473E6] h-full" />
-                <div style={{ width: `${costPreview.middlemanPct}%` }} className="bg-amber-500 h-full" />
-                <div style={{ width: `${costPreview.workingPct}%` }} className="bg-emerald-500 h-full" />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                <div className="bg-white rounded-lg p-3 border border-[#DBEAFE]">
-                  <div className="text-[#1473E6] font-semibold">Data Fee ({costPreview.dataPct}%)</div>
-                  <div className="text-base font-bold text-[#1E2229]">${costPreview.dataFee.toLocaleString()}</div>
-                  <div className="text-[11px] text-[#64748B]">
-                    ${costPreview.supplierPayout.toLocaleString()} to data suppliers · ${costPreview.iDataProviderShare.toLocaleString()} to iDataProvider
-                  </div>
-                </div>
-                <div className="bg-white rounded-lg p-3 border border-amber-200">
-                  <div className="text-amber-700 font-semibold">Ad / Middleman ({costPreview.middlemanPct}%)</div>
-                  <div className="text-base font-bold text-[#1E2229]">${costPreview.middlemanFee.toLocaleString()}</div>
-                  <div className="text-[11px] text-[#64748B]">Within your {answers.maxMiddlemanPct}% fee cap</div>
-                </div>
-                <div className="bg-white rounded-lg p-3 border border-emerald-200">
-                  <div className="text-emerald-700 font-semibold">Working Media ({costPreview.workingPct}%)</div>
-                  <div className="text-base font-bold text-emerald-700">${costPreview.workingMedia.toLocaleString()}</div>
-                  <div className="text-[11px] text-[#64748B]">Actual money reaching your audience</div>
-                </div>
-              </div>
-            </div>
-
-            <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => setStep(4)}
-                className="px-4 py-2 bg-white hover:bg-slate-100 text-[#334155] border border-[#CBD5E1] text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleFinish}
-                className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer"
-              >
-                <Rocket className="w-4 h-4" />
-                <span>Confirm Pact &amp; Deliver to CDP</span>
-              </button>
-            </div>
-          </div>
-        )}
+        </div>
       </div>
     </div>
   );
