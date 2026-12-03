@@ -428,6 +428,10 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
       deliveryTargets: answers.deliveryTargets,
       conversionSignal: answers.conversionSignal,
       historicCampaigns: campaigns,
+      region: answers.region,
+      holdoutPct: answers.holdoutPct,
+      attributionWindow: answers.attributionWindow,
+      totalBudget: guaranteeEconomics.totalBudget,
     });
   }, [
     selectedPack,
@@ -437,6 +441,10 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
     matchPreviewCount,
     answers.deliveryTargets,
     answers.conversionSignal,
+    answers.region,
+    answers.holdoutPct,
+    answers.attributionWindow,
+    guaranteeEconomics.totalBudget,
     campaigns,
   ]);
 
