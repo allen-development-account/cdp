@@ -6,6 +6,7 @@ import { DashboardView } from './components/dashboard/DashboardView';
 import { SchemaRegistryView } from './components/schemas/SchemaRegistryView';
 import { CreateSchemaPageView } from './components/schemas/CreateSchemaPageView';
 import { SchemaEditorPageView } from './components/schemas/SchemaEditorPageView';
+import { GoldenSchemaPageView } from './components/schemas/GoldenSchemaPageView';
 import { DataIngestionView } from './components/ingestion/DataIngestionView';
 import { IdentityGraphView } from './components/identities/IdentityGraphView';
 import { ProfileExplorerView } from './components/profiles/ProfileExplorerView';
@@ -91,6 +92,7 @@ const MainContent: React.FC = () => {
           {activeTab === 'schemas' && <SchemaRegistryView />}
           {activeTab === 'create_schema' && <CreateSchemaPageView />}
           {activeTab === 'schema_editor' && <SchemaEditorPageView />}
+          {activeTab === 'golden_schema' && <GoldenSchemaPageView />}
           {activeTab === 'ingestion' && <DataIngestionView />}
           {activeTab === 'ecommerce_store' && <LiveEcommerceStorefrontView />}
           {activeTab === 'databricks_warehouse' && <DatabricksWarehouseView />}

@@ -19,7 +19,8 @@ import {
   Award,
   Compass,
   ShoppingBag,
-  Receipt
+  Receipt,
+  Workflow
 } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
@@ -163,6 +164,17 @@ export const Sidebar: React.FC = () => {
           onClick: () => navigateFromSidebar('schemas'),
           showChevron: true,
           dotWhenCollapsed: (schemas?.length || 0) > 0
+        },
+        {
+          id: 'golden_schema',
+          domId: 'sidebar-nav-golden-schema',
+          label: 'Golden Schema',
+          title: 'Golden Schema & Universal Data Adapter',
+          icon: <Workflow className="w-4 h-4" />,
+          isActive: activeTab === 'golden_schema',
+          onClick: () => navigateFromSidebar('golden_schema'),
+          showChevron: true,
+          dotWhenCollapsed: true
         },
         {
           id: 'hub_connections',

@@ -179,6 +179,17 @@ interface CDPContextType {
     sourceChannel?: CDPEvent['channel'],
     schemaId?: string
   ) => IngestionResult;
+  ingestGoldenBatch: (
+    items: Record<string, any>[],
+    sourceChannel?: CDPEvent['channel'],
+    schemaId?: string
+  ) => {
+    totalProcessed: number;
+    profilesCreated: number;
+    profilesUpdated: number;
+    profilesMerged: number;
+    matchedProfileIds: string[];
+  };
   addSchemaField: (schemaId: string, field: Omit<SchemaField, 'id'>) => void;
   deleteSchemaField: (schemaId: string, fieldId: string) => void;
   updateSchemaField: (schemaId: string, fieldId: string, updates: Partial<SchemaField>) => void;
@@ -428,6 +439,7 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         'sources',
         'destinations',
         'schemas',
+        'golden_schema',
         'ecommerce_store',
         'databricks_warehouse'
       ];
@@ -503,6 +515,7 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       case 'create_schema':
       case 'schema_editor':
       case 'schemas':
+      case 'golden_schema':
       case 'datasets':
       case 'ingestion':
       case 'ecommerce_store':
@@ -564,6 +577,7 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       case 'create_schema':
       case 'schema_editor': return 'XDM Schema Editor';
       case 'schemas': return 'Schemas (XDM)';
+      case 'golden_schema': return 'Golden Schema & Adapter';
       case 'datasets': return 'Datasets & DULE Labeling';
       case 'create_dataset':
       case 'bring_in_dataset': return 'Bring In New Dataset';
@@ -1684,6 +1698,374 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         : `Updated Profile ${targetProfile.id} with new ${eventType} event`,
     };
   }, [profiles, audiences, evaluateAudiencesForProfiles, addTerminalLog]);
+
+  const ingestGoldenBatch = useCallback((
+    items: Record<string, any>[],
+    sourceChannel: CDPEvent['channel'] = 'Web SDK',
+    schemaId: string = 'golden_xdm_customer_360'
+  ) => {
+    const nowIso = new Date().toISOString();
+    let workingProfiles = [...profiles];
+    let profilesCreated = 0;
+    let profilesUpdated = 0;
+    let profilesMerged = 0;
+    const matchedProfileIds: string[] = [];
+
+    const isAnonEmail = (val?: string) =>
+      !val ||
+      val.toLowerCase().includes('anonymous@') ||
+      val.toLowerCase().includes('@unregistered.guest') ||
+      val.toLowerCase().includes('visitor.stream');
+
+    items.forEach((raw, idx) => {
+      const email = String(raw.email || raw.user_email || '').trim().toLowerCase();
+      const cookieId = String(raw.cookieId || raw.anon_cookie_id || '').trim();
+      const phone = String(raw.phone || '').trim();
+      const crmId = String(raw.crmId || '').trim();
+      const deviceToken = String(raw.deviceToken || '').trim();
+
+      const extractedIdentifiers: { type: IdentityNode['type']; value: string }[] = [];
+      if (email) extractedIdentifiers.push({ type: 'email', value: email });
+      if (cookieId) extractedIdentifiers.push({ type: 'cookie', value: cookieId });
+      if (phone) extractedIdentifiers.push({ type: 'phone', value: phone });
+      if (crmId) extractedIdentifiers.push({ type: 'crmId', value: crmId });
+      if (deviceToken) extractedIdentifiers.push({ type: 'device', value: deviceToken });
+
+      if (extractedIdentifiers.length === 0) return;
+
+      const eventType = (raw.eventType || 'Purchase') as CDPEvent['eventType'];
+
+      const strongMatches = workingProfiles.filter(p => {
+        if (email && p.primaryEmail?.toLowerCase() === email) return true;
+        return p.identities.some(ident => {
+          if (ident.type === 'email' && email && ident.value.toLowerCase() === email) {
+            return isAnonEmail(p.primaryEmail) || p.primaryEmail.toLowerCase() === email;
+          }
+          if (ident.type === 'crmId' && crmId && ident.value === crmId) {
+            return !email || isAnonEmail(p.primaryEmail) || p.primaryEmail.toLowerCase() === email;
+          }
+          if (ident.type === 'phone' && phone && ident.value === phone) {
+            return !email || isAnonEmail(p.primaryEmail) || p.primaryEmail.toLowerCase() === email;
+          }
+          return false;
+        });
+      });
+
+      const weakMatches = workingProfiles.filter(p => {
+        if (strongMatches.some(sm => sm.id === p.id)) return false;
+        const matchesCookieOrDevice = p.identities.some(ident => {
+          if (ident.type === 'cookie' && cookieId && ident.value === cookieId) return true;
+          if (ident.type === 'device' && deviceToken && ident.value === deviceToken) return true;
+          return false;
+        });
+        if (!matchesCookieOrDevice) return false;
+        if (email && !isAnonEmail(p.primaryEmail) && p.primaryEmail.toLowerCase() !== email) {
+          return false;
+        }
+        return true;
+      });
+
+      let matchingProfiles: CustomerProfile[] = [];
+      if (email || crmId || phone) {
+        matchingProfiles = [...strongMatches, ...weakMatches.filter(p => isAnonEmail(p.primaryEmail))];
+      } else {
+        matchingProfiles = weakMatches.slice(0, 1);
+      }
+
+      const incomingSpend = Number(raw.totalSpend || raw.total_spend || 0);
+      const incomingPurchases = Number(raw.purchaseCount || raw.purchase_count || (incomingSpend > 0 ? 1 : 0));
+      const incomingPoints = Number(raw.loyaltyPoints || raw.loyalty_points || 0);
+      let targetProfile: CustomerProfile;
+      let isMerged = false;
+      let previousProfileId: string | undefined;
+
+      if (matchingProfiles.length >= 2) {
+        isMerged = true;
+        profilesMerged += 1;
+        const primaryProf = matchingProfiles[0];
+        const secondaryProf = matchingProfiles[1];
+        previousProfileId = secondaryProf.id;
+
+        const mergedIdentities = [...primaryProf.identities];
+        secondaryProf.identities.forEach(secIdent => {
+          if (!mergedIdentities.some(i => i.type === secIdent.type && i.value === secIdent.value)) {
+            mergedIdentities.push({ ...secIdent, lastSeen: nowIso });
+          }
+        });
+        extractedIdentifiers.forEach(ident => {
+          if (!mergedIdentities.some(i => i.type === ident.type && i.value === ident.value)) {
+            mergedIdentities.push({
+              id: `id_${ident.type}_${Date.now()}_${idx}`,
+              type: ident.type,
+              value: ident.value,
+              firstSeen: nowIso,
+              lastSeen: nowIso,
+              source: sourceChannel,
+              isPrimary: false,
+            });
+          }
+        });
+
+        targetProfile = {
+          ...primaryProf,
+          identities: mergedIdentities,
+          identityLinks: [...primaryProf.identityLinks, ...secondaryProf.identityLinks],
+          events: [...secondaryProf.events, ...primaryProf.events],
+          lastActiveAt: nowIso,
+          attributes: {
+            ...secondaryProf.attributes,
+            ...primaryProf.attributes,
+            totalSpend: primaryProf.attributes.totalSpend + secondaryProf.attributes.totalSpend + incomingSpend,
+            purchaseCount: primaryProf.attributes.purchaseCount + secondaryProf.attributes.purchaseCount + incomingPurchases,
+            loyaltyPoints: primaryProf.attributes.loyaltyPoints + secondaryProf.attributes.loyaltyPoints + incomingPoints,
+            customerTier: raw.customerTier || primaryProf.attributes.customerTier,
+            city: raw.city || primaryProf.attributes.city,
+            country: raw.country || primaryProf.attributes.country,
+            preferredCategory: raw.preferredCategory || primaryProf.attributes.preferredCategory,
+          },
+        };
+        workingProfiles = workingProfiles
+          .filter(p => p.id !== secondaryProf.id)
+          .map(p => (p.id === primaryProf.id ? targetProfile : p));
+      } else if (matchingProfiles.length === 1) {
+        profilesUpdated += 1;
+        const existing = matchingProfiles[0];
+        const updatedIdentities = [...existing.identities];
+        const updatedLinks = [...existing.identityLinks];
+
+        extractedIdentifiers.forEach(ident => {
+          const found = updatedIdentities.find(i => i.type === ident.type && i.value === ident.value);
+          if (!found) {
+            const newIdNode: IdentityNode = {
+              id: `id_${ident.type}_${Date.now()}_${idx}`,
+              type: ident.type,
+              value: ident.value,
+              firstSeen: nowIso,
+              lastSeen: nowIso,
+              source: sourceChannel,
+              isPrimary: ident.type === 'email' && isAnonEmail(existing.primaryEmail),
+            };
+            updatedIdentities.push(newIdNode);
+            if (existing.primaryEmail && ident.type !== 'email') {
+              updatedLinks.push({
+                sourceId: newIdNode.id,
+                targetId: `id_primary_email`,
+                relationship: 'deterministic',
+                confidence: 1.0,
+                establishedAt: nowIso,
+                linkedByEvent: `Golden Schema Ingest (${eventType})`,
+              });
+            }
+          } else {
+            found.lastSeen = nowIso;
+          }
+        });
+
+        const nextSpend = existing.attributes.totalSpend + incomingSpend;
+        const nextTier =
+          raw.customerTier ||
+          (nextSpend > 3000 ? 'VIP' : nextSpend > 1500 ? 'Platinum' : nextSpend > 500 ? 'Gold' : existing.attributes.customerTier);
+
+        targetProfile = {
+          ...existing,
+          unifiedName: raw.fullName && isAnonEmail(existing.primaryEmail) ? raw.fullName : existing.unifiedName,
+          primaryEmail: email && isAnonEmail(existing.primaryEmail) ? email : existing.primaryEmail,
+          primaryPhone: phone || existing.primaryPhone,
+          lastActiveAt: nowIso,
+          identities: updatedIdentities,
+          identityLinks: updatedLinks,
+          attributes: {
+            ...existing.attributes,
+            city: raw.city || existing.attributes.city,
+            country: raw.country || existing.attributes.country,
+            customerTier: nextTier,
+            totalSpend: nextSpend,
+            purchaseCount: existing.attributes.purchaseCount + incomingPurchases,
+            loyaltyPoints: existing.attributes.loyaltyPoints + incomingPoints,
+            preferredCategory: raw.preferredCategory || existing.attributes.preferredCategory,
+          },
+          consent: {
+            ...existing.consent,
+            gdprConsent: raw.gdpr_consent !== undefined ? Boolean(raw.gdpr_consent) : existing.consent.gdprConsent,
+            ccpaOptOut: raw.ccpa_opt_out !== undefined ? Boolean(raw.ccpa_opt_out) : existing.consent.ccpaOptOut,
+            marketingEmailConsent:
+              raw.marketing_email_opt_in !== undefined
+                ? Boolean(raw.marketing_email_opt_in)
+                : existing.consent.marketingEmailConsent,
+            thirdPartySharingConsent:
+              raw.third_party_ad_sharing !== undefined
+                ? Boolean(raw.third_party_ad_sharing)
+                : existing.consent.thirdPartySharingConsent,
+            lastUpdated: nowIso,
+          },
+          predictions: {
+            ...existing.predictions,
+            predictedLtv: Math.round(Math.max(existing.predictions.predictedLtv, nextSpend * 2.2)),
+            calculatedAt: nowIso,
+          },
+        };
+        workingProfiles = workingProfiles.map(p => (p.id === existing.id ? targetProfile : p));
+      } else {
+        profilesCreated += 1;
+        const newId = `prof_gld_${Math.random().toString(36).substring(2, 6)}_${Math.floor(1000 + Math.random() * 9000)}`;
+        const formattedEmailName = email
+          ? email
+              .split('@')[0]
+              .replace(/[._-]+/g, ' ')
+              .replace(/\d+/g, '')
+              .trim()
+              .replace(/\b\w/g, (ch: string) => ch.toUpperCase())
+          : '';
+        const displayName =
+          raw.fullName ||
+          (raw.firstName ? `${raw.firstName} ${raw.lastName || ''}`.trim() : formattedEmailName || `Customer (${crmId || phone || cookieId.slice(-4)})`);
+
+        const createdNodes: IdentityNode[] = extractedIdentifiers.map((ident, nodeIdx) => ({
+          id: `id_${ident.type}_${Date.now()}_${idx}_${nodeIdx}`,
+          type: ident.type,
+          value: ident.value,
+          firstSeen: nowIso,
+          lastSeen: nowIso,
+          source: sourceChannel,
+          isPrimary: nodeIdx === 0,
+        }));
+
+        const initialLinks: IdentityLink[] =
+          createdNodes.length > 1
+            ? createdNodes.slice(1).map(node => ({
+                sourceId: node.id,
+                targetId: createdNodes[0].id,
+                relationship: 'deterministic' as const,
+                confidence: 1.0,
+                establishedAt: nowIso,
+                linkedByEvent: `Golden Schema (${sourceChannel})`,
+              }))
+            : [];
+
+        const resolvedTier =
+          raw.customerTier || (incomingSpend >= 2500 ? 'VIP' : incomingSpend >= 1500 ? 'Platinum' : incomingSpend >= 700 ? 'Gold' : 'Bronze');
+
+        targetProfile = {
+          id: newId,
+          unifiedName: displayName,
+          primaryEmail: email || `anon_${newId}@unregistered.guest`,
+          primaryPhone: phone || undefined,
+          avatarUrl: email || raw.fullName || raw.firstName ? getDeterministicAvatarForPerson(displayName) : undefined,
+          createdAt: nowIso,
+          lastActiveAt: nowIso,
+          identities: createdNodes,
+          identityLinks: initialLinks,
+          attributes: {
+            firstName: raw.firstName || displayName.split(' ')[0] || 'Customer',
+            lastName: raw.lastName || displayName.split(' ').slice(1).join(' ') || '',
+            city: raw.city || 'San Francisco',
+            country: raw.country || 'US',
+            customerTier: resolvedTier,
+            totalSpend: incomingSpend,
+            purchaseCount: incomingPurchases,
+            loyaltyPoints: incomingPoints || (incomingSpend > 0 ? Math.floor(incomingSpend * 1.5) : 100),
+            preferredCategory: raw.preferredCategory || 'Multi-Channel Retail',
+            hasActiveSubscription: false,
+            deviceType: deviceToken ? 'Mobile App' : 'Multi-Channel',
+          },
+          consent: {
+            gdprConsent: raw.gdpr_consent !== undefined ? Boolean(raw.gdpr_consent) : true,
+            ccpaOptOut: raw.ccpa_opt_out !== undefined ? Boolean(raw.ccpa_opt_out) : false,
+            marketingEmailConsent: raw.marketing_email_opt_in !== undefined ? Boolean(raw.marketing_email_opt_in) : true,
+            thirdPartySharingConsent: raw.third_party_ad_sharing !== undefined ? Boolean(raw.third_party_ad_sharing) : true,
+            sensitiveDataAllowed: false,
+            lastUpdated: nowIso,
+            consentSource: `Golden Schema (${sourceChannel})`,
+          },
+          predictions: {
+            churnRisk: 18,
+            churnRiskBand: 'Low',
+            predictedLtv: Math.round(incomingSpend > 0 ? incomingSpend * 2.2 : 500),
+            upsellPropensity: incomingSpend > 1000 ? 78 : 48,
+            brandLoyaltyScore: resolvedTier === 'VIP' || resolvedTier === 'Platinum' ? 91 : resolvedTier === 'Gold' ? 74 : 42,
+            nextBestAction: incomingSpend > 1500 ? 'Priority Loyalty Retention Offer' : 'Welcome Multi-Channel Series',
+            nextBestOffer: incomingSpend > 1500 ? 'VIP Cross-Brand Upgrade Credit' : '15% First Purchase Incentive',
+            calculatedAt: nowIso,
+          },
+          events: [],
+          qualifyingAudienceIds: [],
+          activeJourneys: [],
+        };
+        workingProfiles = [targetProfile, ...workingProfiles];
+      }
+
+      const newEvent: CDPEvent = {
+        id: `evt_gld_${Date.now()}_${idx}`,
+        timestamp: raw.timestamp || nowIso,
+        eventType,
+        channel: sourceChannel,
+        schemaId,
+        identifiers: {
+          cookieId: cookieId || undefined,
+          email: email || undefined,
+          phone: phone || undefined,
+          crmId: crmId || undefined,
+          deviceToken: deviceToken || undefined,
+        },
+        payload: raw,
+        stitchingLog: {
+          matchedProfileId: targetProfile.id,
+          stitchingKey: email || crmId || phone || cookieId || 'Anonymous',
+          isMerged,
+          previousProfileId,
+        },
+      };
+
+      targetProfile.events = [newEvent, ...targetProfile.events];
+      workingProfiles = workingProfiles.map(p => (p.id === targetProfile.id ? targetProfile : p));
+      matchedProfileIds.push(targetProfile.id);
+    });
+
+    const { profiles: syncedProfiles, audiences: updatedAudiences } = recomputeAllAudiencesAndProfiles(
+      workingProfiles,
+      audiences
+    );
+    setProfiles(syncedProfiles);
+    setAudiences(updatedAudiences);
+
+    setSources(prev => {
+      const matchIdx = prev.findIndex(
+        s => s.name.toLowerCase().includes(sourceChannel.toLowerCase()) || (sourceChannel === 'Web SDK' && s.id === 'src_web_sdk')
+      );
+      if (matchIdx >= 0) {
+        const next = prev.map((s, idx) =>
+          idx === matchIdx
+            ? {
+                ...s,
+                todayEventCount: s.todayEventCount + items.length,
+                status: 'Healthy' as const,
+              }
+            : s
+        );
+        try {
+          localStorage.setItem('nexus_cdp_sources', JSON.stringify(next));
+        } catch (e) {
+          console.error(e);
+        }
+        return next;
+      }
+      return prev;
+    });
+
+    addTerminalLog(
+      'success',
+      'GOLDEN-SCHEMA',
+      `Batch adapted & ingested ${items.length} records via [${sourceChannel}] (${profilesCreated} created, ${profilesUpdated} updated, ${profilesMerged} merged)`
+    );
+
+    return {
+      totalProcessed: items.length,
+      profilesCreated,
+      profilesUpdated,
+      profilesMerged,
+      matchedProfileIds: Array.from(new Set(matchedProfileIds)),
+    };
+  }, [profiles, audiences, addTerminalLog]);
 
   // Schema Actions
   const createSchema = (schemaInput: Omit<SchemaDefinition, 'id' | 'createdDate' | 'lastUpdated'> & { id?: string }): SchemaDefinition => {
@@ -3273,6 +3655,7 @@ ${isZeroCopy ? "JOIN ENTERPRISE_DW.PUBLIC.CUSTOMER_360_VIEW dw ON p.primary_emai
         addAuditLog,
         clearAuditLogs,
         ingestEvent,
+        ingestGoldenBatch,
         addSchemaField,
         deleteSchemaField,
         updateSchemaField,

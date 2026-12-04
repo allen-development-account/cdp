@@ -36,7 +36,8 @@ import {
   Split,
   Award,
   ShoppingBag,
-  Info
+  Info,
+  Workflow
 } from 'lucide-react';
 
 export type DrawerCategory =
@@ -159,6 +160,19 @@ export const AppDrawerPageView: React.FC<AppDrawerPageViewProps> = ({ category: 
           description: 'Define Experience Data Model schemas, custom field groups, base classes, and profile-enabled tenant schemas.',
           metrics: `${schemas.filter(s => s.status.includes('Profile')).length} Profile-Enabled`,
           tags: ['XDM System', 'Mixins', 'Behavioral Events', 'Tenancy']
+        },
+        {
+          id: 'golden_schema',
+          tabId: 'golden_schema',
+          title: 'Golden Schema & Universal Adapter',
+          badge: 'Any Format',
+          badgeColor: 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]',
+          icon: <Workflow className="w-6 h-6 text-white" />,
+          iconBg: 'bg-gradient-to-br from-[#0EA5E9] to-[#1D4ED8]',
+          description: 'Adapt Web SDK JSON, Store POS Excel/CSV, acquired carrier archives, external stores, and 3rd-party vendor feeds into one canonical Golden Customer 360 Schema.',
+          metrics: '21 Golden XDM Fields · Multi-Step Adapter',
+          tags: ['Golden Schema', 'Excel & CSV', 'JSON SDK', 'Auto-Mapping'],
+          actionLabel: 'Open Adapter'
         },
         {
           id: 'create_dataset',
