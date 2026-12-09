@@ -37,6 +37,7 @@ To minimize token consumption and avoid context limits:
 - **Modular Component Design**: Split distinct subviews, modals, and tables into `/src/components/*` rather than inflating existing monolithic files.
 - **No Unsolicited Scope**: Implement exactly what is requested. Avoid inventing secondary backends, mock telemetry generators, or redundant navigation hierarchies.
 - **Verification First**: Always run `lint_applet` and `compile_applet` to confirm compilation before finalizing turns.
+- **Keep `features.md` Updated**: Whenever features, endpoints, schemas, or UI workflows are added, changed, or removed, update `/features.md` (including its `Last Updated` timestamp) in the same turn so it stays an accurate single source of truth.
 
 ---
 

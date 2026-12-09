@@ -1,0 +1,25 @@
+{
+  "contracts": {},
+  "driftFields": [
+    {
+      "id": "drift_mxgetc5d_82kc",
+      "sourceKey": "cmp_holiday_vip",
+      "fieldKey": "x_partner_channel",
+      "sampleValue": "pact_curl_verify",
+      "occurrences": 1,
+      "firstSeen": "2026-12-09T17:36:09.409Z",
+      "lastSeen": "2026-12-09T17:36:09.409Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgetc5d_jpha",
+      "sourceKey": "cmp_holiday_vip",
+      "fieldKey": "pact_id",
+      "sampleValue": "cmp_holiday_vip",
+      "occurrences": 3,
+      "firstSeen": "2026-12-09T17:36:09.409Z",
+      "lastSeen": "2026-12-09T17:36:09.438Z",
+      "status": "UNMAPPED"
+    }
+  ]
+}

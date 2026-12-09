@@ -8,7 +8,7 @@ export function evaluateRule(profile: CustomerProfile, rule: AudienceRule): bool
   if (!rule.field || !rule.operator) return true;
 
   if (rule.category === 'attribute') {
-    const val = (profile.attributes as any)?.[rule.field];
+    const val = (profile.attributes as any)?.[rule.field] ?? profile.attributes?.extensibleTraits?.[rule.field];
     if (rule.operator === 'equals') {
       return String(val ?? '').toLowerCase() === String(rule.value ?? '').toLowerCase();
     }

@@ -7,6 +7,13 @@ import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
 import { cdpEngine } from "./src/server/realtimeEngine";
 import { databricksService } from "./src/server/databricksService";
+import { kafkaBroker } from "./src/server/kafkaBroker";
+import { goldenMappingStore } from "./src/server/goldenMappingStore";
+import {
+  GOLDEN_CUSTOMER_PROFILE_JSON_SCHEMA_V1,
+  GOLDEN_EVENT_PACT_OUTCOME_JSON_SCHEMA_V1,
+  GOLDEN_SCHEMA_VERSION,
+} from "./src/schemas/goldenSchemaV1";
 
 dotenv.config();
 
@@ -951,12 +958,22 @@ app.post("/api/v1/collect", express.text({ type: "text/plain", limit: "10mb" }),
     }
 
     // Support single event or batch events
+    const hintKey = dsKey !== "default" ? dsKey : undefined;
     if (Array.isArray(payload)) {
+      let driftDetected = false;
       const results = payload.map((item) => {
-        const r = cdpEngine.ingestEvent(item, item.channel || "Web SDK", item.schemaId);
-        recordCollectTelemetry(req, item, r);
+        const applied = goldenMappingStore.applyContractAndDetectDrift(item, hintKey, item?.channel || "Web SDK");
+        if (applied.newDriftDetected) driftDetected = true;
+        const transformed = applied.transformedItem;
+        const r = cdpEngine.ingestEvent(transformed, transformed.channel || "Web SDK", transformed.schemaId);
+        recordCollectTelemetry(req, transformed, r);
+        const topic = String(transformed.kafka_topic || "cdp.events.raw");
+        kafkaBroker.produce(topic, [{ value: transformed.payload || transformed }], transformed.channel || "Web SDK");
         return r;
       });
+      if (driftDetected) {
+        cdpEngine.broadcast({ type: "schema:drift", ...goldenMappingStore.getStatus() });
+      }
       const allSuccess = results.every(r => r.success);
       return res.status(allSuccess ? 200 : 207).json({
         success: allSuccess,
@@ -965,8 +982,15 @@ app.post("/api/v1/collect", express.text({ type: "text/plain", limit: "10mb" }),
       });
     }
 
-    const result = cdpEngine.ingestEvent(payload, payload.channel || "Web SDK", payload.schemaId);
-    recordCollectTelemetry(req, payload, result);
+    const appliedSingle = goldenMappingStore.applyContractAndDetectDrift(payload, hintKey, payload?.channel || "Web SDK");
+    const transformedSingle = appliedSingle.transformedItem;
+    const result = cdpEngine.ingestEvent(transformedSingle, transformedSingle.channel || "Web SDK", transformedSingle.schemaId);
+    recordCollectTelemetry(req, transformedSingle, result);
+    const targetTopic = String(transformedSingle.kafka_topic || "cdp.events.raw");
+    kafkaBroker.produce(targetTopic, [{ value: transformedSingle.payload || transformedSingle }], transformedSingle.channel || "Web SDK");
+    if (appliedSingle.newDriftDetected) {
+      cdpEngine.broadcast({ type: "schema:drift", ...goldenMappingStore.getStatus() });
+    }
     if (!result.success) {
       return res.status(422).json(result);
     }
@@ -1533,6 +1557,8 @@ app.post("/api/v1/reset-demo", (req, res) => {
 // Clear platform to Day-0 fresh empty state
 app.post("/api/v1/clear", (req, res) => {
   cdpEngine.clear();
+  kafkaBroker.resetMessages();
+  goldenMappingStore.clearAll();
   cdpEngine.broadcast({ type: "state:clear", data: cdpEngine.getState() });
   res.json({ success: true, message: "Platform state cleared to fresh empty Day-0 workspace." });
 });
@@ -1540,6 +1566,8 @@ app.post("/api/v1/clear", (req, res) => {
 // Reset live events log & Lakehouse event stats while keeping platform intact for fresh events
 app.post("/api/v1/live-events/reset", (req, res) => {
   cdpEngine.resetLiveEvents();
+  kafkaBroker.resetMessages();
+  goldenMappingStore.resetDrift();
   const databricks = databricksService.getStatus();
   cdpEngine.broadcast({ type: "live_events:reset", databricks });
   res.json({
@@ -1547,6 +1575,359 @@ app.post("/api/v1/live-events/reset", (req, res) => {
     databricks,
     message: "Live events log and Lakehouse stats reset."
   });
+});
+
+// -------------------------------------------------------------
+// Apache Kafka Partitioned Broker & Consumer Group API
+// -------------------------------------------------------------
+app.get("/api/v1/kafka/status", (req, res) => {
+  return res.json(kafkaBroker.getStatus());
+});
+
+app.post("/api/v1/kafka/connect", async (req, res) => {
+  try {
+    const {
+      bootstrapServers = "xlr8-kafka-edge:9092",
+      securityProtocol = "PLAINTEXT",
+      saslMechanism = "PLAIN",
+      topic = "cdp.events.raw",
+      partitions = 6,
+      consumerGroup = "xlr8-golden-schema-cg",
+      autoOffsetReset = "earliest",
+    } = req.body || {};
+
+    const probe = await kafkaBroker.probeBroker(
+      String(bootstrapServers),
+      securityProtocol,
+      String(saslMechanism)
+    );
+    if (!probe.reachable) {
+      return res.status(400).json({ success: false, error: probe.detail });
+    }
+
+    const topicState = kafkaBroker.ensureTopic(String(topic), Number(partitions) || 6);
+    const groupState = kafkaBroker.ensureConsumerGroup(
+      String(consumerGroup),
+      topicState.name,
+      autoOffsetReset === "latest" ? "latest" : "earliest"
+    );
+    const consumerLag = kafkaBroker.computeConsumerLag(groupState.groupId, topicState.name);
+    const status = kafkaBroker.getStatus();
+
+    cdpEngine.broadcast({ type: "kafka:connected", status });
+    return res.json({
+      success: true,
+      probe,
+      topic: {
+        name: topicState.name,
+        partitions: topicState.partitions,
+        totalMessages: topicState.totalMessages,
+        highWatermarks: topicState.highWatermarks,
+      },
+      consumerGroup: {
+        ...groupState,
+        consumerLag,
+      },
+      status,
+    });
+  } catch (err: any) {
+    return res.status(400).json({
+      success: false,
+      error: err?.message || "Failed to connect Apache Kafka broker."
+    });
+  }
+});
+
+app.post("/api/v1/kafka/topics", (req, res) => {
+  const { name, partitions = 6 } = req.body || {};
+  if (!name || !String(name).trim()) {
+    return res.status(400).json({ success: false, error: "Topic name is required." });
+  }
+  const topicState = kafkaBroker.ensureTopic(String(name), Number(partitions) || 6);
+  return res.json({
+    success: true,
+    topic: {
+      name: topicState.name,
+      partitions: topicState.partitions,
+      totalMessages: topicState.totalMessages,
+      highWatermarks: topicState.highWatermarks,
+    },
+    status: kafkaBroker.getStatus(),
+  });
+});
+
+app.post("/api/v1/kafka/produce", (req, res) => {
+  try {
+    const {
+      topic = "cdp.events.raw",
+      partitions = 6,
+      messages,
+      key,
+      value,
+      source = "Apache Kafka Producer",
+      streamToCdp = true,
+      schemaId = "golden_xdm_customer_360",
+    } = req.body || {};
+
+    const batch = Array.isArray(messages)
+      ? messages.map((m: any) =>
+          m && typeof m === "object" && "value" in m
+            ? m
+            : { key: m?.email || m?.user_email || m?.crmId, value: m || {} }
+        )
+      : value && typeof value === "object"
+      ? [{ key, value }]
+      : [];
+
+    if (batch.length === 0) {
+      return res.status(400).json({ success: false, error: "At least one message payload is required." });
+    }
+
+    const produced = kafkaBroker.produce(String(topic), batch, String(source), Number(partitions) || 6);
+
+    let kafkaDriftDetected = false;
+    const ingestResults = streamToCdp
+      ? batch.map((msg) => {
+          const applied = goldenMappingStore.applyContractAndDetectDrift(
+            { ...(msg.value || {}), kafka_topic: produced.topic },
+            `kafka:${produced.topic}`,
+            "Kafka Ingestion"
+          );
+          if (applied.newDriftDetected) kafkaDriftDetected = true;
+          return cdpEngine.ingestEvent(
+            applied.transformedItem,
+            "Kafka Ingestion",
+            String(schemaId)
+          );
+        })
+      : [];
+
+    if (kafkaDriftDetected) {
+      cdpEngine.broadcast({ type: "schema:drift", ...goldenMappingStore.getStatus() });
+    }
+
+    cdpEngine.broadcast({
+      type: "kafka:message",
+      topic: produced.topic,
+      producedCount: produced.producedCount,
+      offsets: produced.offsets,
+    });
+
+    return res.json({
+      success: true,
+      ...produced,
+      streamedToCdp: ingestResults.length,
+      ingestResults,
+      status: kafkaBroker.getStatus(),
+    });
+  } catch (err: any) {
+    return res.status(400).json({
+      success: false,
+      error: err?.message || "Failed to produce Apache Kafka message."
+    });
+  }
+});
+
+app.post("/api/v1/kafka/consume", (req, res) => {
+  try {
+    const {
+      topic = "cdp.events.raw",
+      consumerGroup = "xlr8-golden-schema-cg",
+      maxRecords = 50,
+      commitOffsets = true,
+      autoOffsetReset = "earliest",
+    } = req.body || {};
+
+    const result = kafkaBroker.consume(
+      String(topic),
+      String(consumerGroup),
+      Math.max(1, Math.min(200, Number(maxRecords) || 50)),
+      Boolean(commitOffsets),
+      autoOffsetReset === "latest" ? "latest" : "earliest"
+    );
+
+    return res.json({
+      success: true,
+      ...result,
+      status: kafkaBroker.getStatus(),
+    });
+  } catch (err: any) {
+    return res.status(400).json({
+      success: false,
+      error: err?.message || "Failed to consume Apache Kafka topic."
+    });
+  }
+});
+
+// -------------------------------------------------------------
+// Golden Schema Mapping Contracts & Live Schema Drift API
+// -------------------------------------------------------------
+app.get("/api/v1/golden-mappings/status", (req, res) => {
+  return res.json(goldenMappingStore.getStatus());
+});
+
+app.post("/api/v1/golden-mappings", (req, res) => {
+  try {
+    const { sourceKey, sourceLabel, channel, rules } = req.body || {};
+    if (!sourceKey || !Array.isArray(rules)) {
+      return res.status(400).json({
+        success: false,
+        error: "sourceKey and rules array are required."
+      });
+    }
+    const contract = goldenMappingStore.saveContract({
+      sourceKey: String(sourceKey),
+      sourceLabel: sourceLabel ? String(sourceLabel) : undefined,
+      channel,
+      rules,
+    });
+    const status = goldenMappingStore.getStatus();
+    cdpEngine.broadcast({ type: "schema:drift", ...status });
+    return res.json({ success: true, contract, ...status });
+  } catch (err: any) {
+    return res.status(400).json({
+      success: false,
+      error: err?.message || "Failed to save Golden Schema mapping contract."
+    });
+  }
+});
+
+app.post("/api/v1/golden-mappings/resolve-drift", (req, res) => {
+  try {
+    const { driftId, targetField, transform = "direct_string", replayDlq = true } = req.body || {};
+    if (!driftId || !targetField) {
+      return res.status(400).json({
+        success: false,
+        error: "driftId and targetField are required."
+      });
+    }
+
+    const { entry, contract } = goldenMappingStore.resolveDriftField({
+      driftId: String(driftId),
+      targetField: String(targetField),
+      transform: String(transform),
+    });
+
+    if (!entry || !contract) {
+      return res.status(404).json({
+        success: false,
+        error: "Schema drift entry not found."
+      });
+    }
+
+    let dlqReplayResult = { replayedCount: 0, failedCount: 0 };
+    if (replayDlq !== false) {
+      dlqReplayResult = cdpEngine.replayMatchingDlqForField(entry.fieldKey, (rawPayload) => {
+        const applied = goldenMappingStore.applyContractAndDetectDrift(
+          rawPayload,
+          entry.sourceKey
+        );
+        return applied.transformedItem;
+      });
+    }
+
+    const status = goldenMappingStore.getStatus();
+    cdpEngine.broadcast({ type: "schema:drift", ...status });
+    return res.json({
+      success: true,
+      entry,
+      contract,
+      dlqReplay: dlqReplayResult,
+      ...status,
+    });
+  } catch (err: any) {
+    return res.status(400).json({
+      success: false,
+      error: err?.message || "Failed to resolve schema drift field."
+    });
+  }
+});
+
+// -------------------------------------------------------------
+// Golden Schema v1 Contracts, Validation Health & PACT Outcomes API
+// -------------------------------------------------------------
+app.get("/api/v1/golden-schema/contracts", (req, res) => {
+  return res.json({
+    schemaVersion: GOLDEN_SCHEMA_VERSION,
+    customerProfileSchema: GOLDEN_CUSTOMER_PROFILE_JSON_SCHEMA_V1,
+    eventPactOutcomeSchema: GOLDEN_EVENT_PACT_OUTCOME_JSON_SCHEMA_V1,
+    health: cdpEngine.getGoldenHealth(),
+  });
+});
+
+app.get("/api/v1/golden-schema/health", (req, res) => {
+  return res.json({
+    health: cdpEngine.getGoldenHealth(),
+    pactOutcomes: cdpEngine.getPactOutcomesSnapshot(),
+    dlqPendingCount: cdpEngine.getDlq().filter((d) => d.status === "PENDING").length,
+  });
+});
+
+app.get("/api/v1/pact/outcomes", (req, res) => {
+  return res.json({
+    schemaVersion: GOLDEN_SCHEMA_VERSION,
+    outcomesByPactId: cdpEngine.getPactOutcomesSnapshot(),
+    health: cdpEngine.getGoldenHealth(),
+  });
+});
+
+app.post("/api/v1/pact/outcomes", (req, res) => {
+  try {
+    const payload = req.body;
+    if (!payload || (typeof payload === "object" && Object.keys(payload).length === 0)) {
+      return res.status(400).json({
+        success: false,
+        error: "Missing PACT outcome payload."
+      });
+    }
+
+    const items = Array.isArray(payload) ? payload : [payload];
+    const results = items.map((item) => {
+      const channel = (item?.channel as any) || "Webhook";
+      const applied = goldenMappingStore.applyContractAndDetectDrift(
+        item,
+        item?.pact_id || item?.pactId || "pact_postback",
+        channel
+      );
+      const result = cdpEngine.ingestEvent(
+        applied.transformedItem,
+        channel,
+        "golden_pact_outcome_v1"
+      );
+      if (applied.newDriftDetected) {
+        cdpEngine.broadcast({ type: "schema:drift", ...goldenMappingStore.getStatus() });
+      }
+      return result;
+    });
+
+    const health = cdpEngine.getGoldenHealth();
+    const pactOutcomes = cdpEngine.getPactOutcomesSnapshot();
+
+    if (!Array.isArray(payload)) {
+      const single = results[0];
+      return res.status(single.success ? 200 : 422).json({
+        ...single,
+        health,
+        pactOutcomes,
+      });
+    }
+
+    const allSuccess = results.every((r) => r.success);
+    return res.status(allSuccess ? 200 : 207).json({
+      success: allSuccess,
+      processedCount: results.length,
+      validCount: results.filter((r) => r.success).length,
+      quarantinedCount: results.filter((r) => !r.success).length,
+      results,
+      health,
+      pactOutcomes,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || "Failed to process PACT outcome postback."
+    });
+  }
 });
 
 // -------------------------------------------------------------
@@ -1876,6 +2257,7 @@ async function startServer() {
     console.log(`Live WebSocket Stream Gateway listening on ws://0.0.0.0:${PORT}`);
     console.log(`Live Edge Ingest API available at POST http://0.0.0.0:${PORT}/api/v1/collect`);
     console.log(`Live Embeddable Web SDK available at GET http://0.0.0.0:${PORT}/api/v1/sdk.js`);
+    console.log(`Apache Kafka Edge Broker API ready at /api/v1/kafka/*`);
   });
 }
 

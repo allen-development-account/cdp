@@ -472,6 +472,25 @@ Edge.sendEvent(ExperienceEvent.Builder().setXdmSchema(eventData).build())`
     setIsExecuting(true);
     setStatusResult(null);
     try {
+      const connectRes = await fetch('/api/v1/kafka/connect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bootstrapServers: kafkaBrokers,
+          securityProtocol: 'SASL_SSL',
+          saslMechanism: 'PLAIN',
+          topic: kafkaTopic,
+          partitions: 6,
+          consumerGroup: kafkaGroup,
+          autoOffsetReset: 'earliest',
+        }),
+      });
+      const connectData = await connectRes.json();
+      if (!connectRes.ok || !connectData.success) {
+        setStatusResult({ ok: false, message: connectData.error || 'Kafka broker handshake failed' });
+        return;
+      }
+
       const testMsgPayload = {
         channel: 'Kafka Ingestion',
         schemaId,
@@ -481,17 +500,30 @@ Edge.sendEvent(ExperienceEvent.Builder().setXdmSchema(eventData).build())`
         sku: 'CLOUD-CLUSTER-X8',
         total_amount: 1299.0,
         kafka_topic: kafkaTopic,
-        consumer_group: kafkaGroup
+        consumer_group: kafkaGroup,
       };
 
-      const res = await fetch('/api/v1/collect', {
+      const produceRes = await fetch('/api/v1/kafka/produce', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(testMsgPayload)
+        body: JSON.stringify({
+          topic: kafkaTopic,
+          schemaId,
+          streamToCdp: true,
+          source: mode === 'kafka_stream' ? 'Apache Kafka / Confluent Stream' : 'Enterprise Message Bus',
+          messages: [
+            {
+              key: testMsgPayload.customer_email,
+              value: testMsgPayload,
+            },
+          ],
+        }),
       });
-      const data = await res.json();
+      const produceData = await produceRes.json();
+      const firstIngest = Array.isArray(produceData.ingestResults) ? produceData.ingestResults[0] : null;
+      const firstOffset = Array.isArray(produceData.offsets) ? produceData.offsets[0] : null;
 
-      if (res.ok && data.success) {
+      if (produceRes.ok && produceData.success && firstIngest?.success) {
         const labelPrefix = mode === 'kafka_stream' ? 'Apache Kafka / Confluent Stream' : 'Enterprise Message Bus';
         const sourceName = `${labelPrefix} (${kafkaTopic})`;
         const sourceId = mode === 'kafka_stream' ? 'src_apache_kafka_stream' : 'src_enterprise_kafka_bus';
@@ -504,38 +536,48 @@ Edge.sendEvent(ExperienceEvent.Builder().setXdmSchema(eventData).build())`
             status: 'Healthy',
             ratePerSec: 64,
             todayEventCount: 1,
-            latencyMs: data.latencyMs || 1.8,
+            latencyMs: firstIngest.latencyMs || connectData.probe?.latencyMs || 1.8,
             description: `Kafka topic subscriber (${kafkaTopic}) via consumer group ${kafkaGroup}.`,
             icon: 'radio',
             category: 'Event Streams',
             targetSchemaId: schemaId,
             targetSchemaName: schemas.find((s) => s.id === schemaId)?.name || 'XDM Experience Event',
-            authMethod: 'SASL_SSL / mTLS'
+            authMethod: 'mTLS / Kafka SASL',
           });
         }
 
-        addTerminalLog('success', 'KAFKA-BUS', `Subscribed to ${kafkaTopic} & consumed test message (${data.latencyMs}ms)`);
+        const partitionNote = firstOffset
+          ? ` [partition ${firstOffset.partition}, offset ${firstOffset.offset}]`
+          : '';
+        addTerminalLog(
+          'success',
+          'KAFKA-BUS',
+          `Subscribed to ${kafkaTopic}${partitionNote} & consumed test message (${firstIngest.latencyMs}ms)`
+        );
 
-        const msg = `Connected ${labelPrefix} on topic "${kafkaTopic}" (${data.latencyMs}ms).`;
+        const msg = `Connected ${labelPrefix} on topic "${kafkaTopic}"${partitionNote} (${firstIngest.latencyMs}ms).`;
         setStatusResult({
           ok: true,
           message: msg,
-          profileId: data.profileId,
-          latencyMs: data.latencyMs,
-          databricksSynced: data.databricksSynced
+          profileId: firstIngest.profileId,
+          latencyMs: firstIngest.latencyMs,
+          databricksSynced: firstIngest.databricksSynced,
         });
 
         onComplete({
           sourceName,
           channel: 'Kafka Ingestion',
           schemaId,
-          profileId: data.profileId,
-          latencyMs: data.latencyMs,
-          databricksSynced: data.databricksSynced,
-          message: msg
+          profileId: firstIngest.profileId,
+          latencyMs: firstIngest.latencyMs,
+          databricksSynced: firstIngest.databricksSynced,
+          message: msg,
         });
       } else {
-        setStatusResult({ ok: false, message: data.message || 'Kafka verification failed' });
+        setStatusResult({
+          ok: false,
+          message: produceData.error || firstIngest?.message || 'Kafka verification failed',
+        });
       }
     } catch (err: any) {
       setStatusResult({ ok: false, message: err.message || 'Failed to connect Kafka stream' });

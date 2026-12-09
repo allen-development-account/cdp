@@ -21,6 +21,14 @@ import { diskStorage } from './storage';
 import { databricksService } from './databricksService';
 import { getDeterministicAvatarForPerson } from '../utils/avatarDirectory';
 import { deduplicateProfiles } from '../utils/profileDeduplication';
+import {
+  GOLDEN_SCHEMA_VERSION,
+  GoldenEventAndPactOutcomeV1,
+  GoldenValidationError,
+  GoldenValidationHealthSnapshot,
+  PactOutcomeStats,
+  normalizeAndValidateGoldenRecord,
+} from '../schemas/goldenSchemaV1';
 
 export interface IngestResponse {
   success: boolean;
@@ -33,6 +41,12 @@ export interface IngestResponse {
   audiencesQualified?: string[];
   egressDispatched?: number;
   errorCode?: string;
+  quarantined?: boolean;
+  validationErrors?: GoldenValidationError[];
+  schemaVersion?: string;
+  userKey?: string;
+  consentVerified?: boolean;
+  goldenEvent?: GoldenEventAndPactOutcomeV1;
   deduplicated?: boolean;
   eventId?: string;
   databricksSynced?: boolean;
@@ -81,6 +95,26 @@ export class RealTimeCDPEngine {
   private recentEventsInSec: number = 0;
   private recentEventIds: Map<string, { timestampMs: number; profileId: string }> = new Map();
 
+  private goldenStats: {
+    totalValidated: number;
+    totalPassed: number;
+    totalQuarantined: number;
+    consentVerifiedCount: number;
+    consentBlockedCount: number;
+    lastValidatedAt: string | null;
+    recentErrors: GoldenValidationHealthSnapshot['recentErrors'];
+    pactOutcomes: Record<string, PactOutcomeStats>;
+  } = {
+    totalValidated: 0,
+    totalPassed: 0,
+    totalQuarantined: 0,
+    consentVerifiedCount: 0,
+    consentBlockedCount: 0,
+    lastValidatedAt: null,
+    recentErrors: [],
+    pactOutcomes: {},
+  };
+
   private isDemoSeeded: boolean = false;
 
   constructor() {
@@ -101,6 +135,7 @@ export class RealTimeCDPEngine {
       dlq: DeadLetterQueueItem[];
       syncLogs: DestinationSyncLog[];
       streamEvents: CDPEvent[];
+      goldenStats?: RealTimeCDPEngine['goldenStats'];
       isDemoSeeded?: boolean;
       hasUserActivity?: boolean;
     }>();
@@ -112,6 +147,18 @@ export class RealTimeCDPEngine {
       this.dlq = saved.dlq || [];
       this.syncLogs = saved.syncLogs || [];
       this.streamEvents = saved.streamEvents || [];
+      if (saved.goldenStats) {
+        this.goldenStats = {
+          totalValidated: Number(saved.goldenStats.totalValidated || 0),
+          totalPassed: Number(saved.goldenStats.totalPassed || 0),
+          totalQuarantined: Number(saved.goldenStats.totalQuarantined || 0),
+          consentVerifiedCount: Number(saved.goldenStats.consentVerifiedCount || 0),
+          consentBlockedCount: Number(saved.goldenStats.consentBlockedCount || 0),
+          lastValidatedAt: saved.goldenStats.lastValidatedAt || null,
+          recentErrors: Array.isArray(saved.goldenStats.recentErrors) ? saved.goldenStats.recentErrors : [],
+          pactOutcomes: saved.goldenStats.pactOutcomes || {},
+        };
+      }
       this.isDemoSeeded = Boolean(saved.isDemoSeeded);
       if (databricksService.getStatus().totalEventsStreamed === 0 && this.profiles.length > 0) {
         databricksService.syncSnapshotFromProfiles(this.profiles);
@@ -132,6 +179,7 @@ export class RealTimeCDPEngine {
       dlq: this.dlq,
       syncLogs: this.syncLogs.slice(0, 50),
       streamEvents: this.streamEvents.slice(-50),
+      goldenStats: this.goldenStats,
       isDemoSeeded: this.isDemoSeeded,
       hasUserActivity,
     });
@@ -146,6 +194,16 @@ export class RealTimeCDPEngine {
     this.dlq = [];
     this.eventCounter = 0;
     this.recentEventsInSec = 0;
+    this.goldenStats = {
+      totalValidated: 0,
+      totalPassed: 0,
+      totalQuarantined: 0,
+      consentVerifiedCount: 0,
+      consentBlockedCount: 0,
+      lastValidatedAt: null,
+      recentErrors: [],
+      pactOutcomes: {},
+    };
     this.isDemoSeeded = false;
     databricksService.clearLakehouse();
     diskStorage.saveImmediate({
@@ -155,6 +213,7 @@ export class RealTimeCDPEngine {
       dlq: [],
       syncLogs: [],
       streamEvents: [],
+      goldenStats: this.goldenStats,
       isDemoSeeded: false,
       hasUserActivity: false,
     });
@@ -259,6 +318,46 @@ export class RealTimeCDPEngine {
     }
   }
 
+  public getGoldenHealth(): GoldenValidationHealthSnapshot {
+    const total = this.goldenStats.totalValidated;
+    const passRatePct = total > 0 ? Number(((this.goldenStats.totalPassed / total) * 100).toFixed(1)) : 100;
+    const consentTotal = this.goldenStats.consentVerifiedCount + this.goldenStats.consentBlockedCount;
+    const consentEligibilityPct =
+      consentTotal > 0 ? Number(((this.goldenStats.consentVerifiedCount / consentTotal) * 100).toFixed(1)) : 100;
+
+    return {
+      schemaVersion: GOLDEN_SCHEMA_VERSION,
+      totalValidated: total,
+      totalPassed: this.goldenStats.totalPassed,
+      totalQuarantined: this.goldenStats.totalQuarantined,
+      passRatePct,
+      consentVerifiedCount: this.goldenStats.consentVerifiedCount,
+      consentBlockedCount: this.goldenStats.consentBlockedCount,
+      consentEligibilityPct,
+      lastValidatedAt: this.goldenStats.lastValidatedAt,
+      recentErrors: this.goldenStats.recentErrors.slice(0, 15),
+    };
+  }
+
+  public getPactOutcomesSnapshot(): Record<string, PactOutcomeStats> {
+    return this.goldenStats.pactOutcomes;
+  }
+
+  private ensurePactBucket(pactId: string): PactOutcomeStats {
+    if (!this.goldenStats.pactOutcomes[pactId]) {
+      this.goldenStats.pactOutcomes[pactId] = {
+        pactId,
+        verifiedCount: 0,
+        consentRejectedCount: 0,
+        quarantinedCount: 0,
+        totalValueUsd: 0,
+        lastVerifiedAt: null,
+        recentEvents: [],
+      };
+    }
+    return this.goldenStats.pactOutcomes[pactId];
+  }
+
   public getMetrics() {
     return {
       ratePerSec: Math.max(14, this.recentEventsInSec * 12 + 18),
@@ -268,6 +367,7 @@ export class RealTimeCDPEngine {
       activeConnections: this.wsClients.size,
       activeProfilesCount: this.profiles.length,
       dlqPendingCount: this.dlq.filter(d => d.status === 'PENDING').length,
+      goldenHealth: this.getGoldenHealth(),
       storageInfo: diskStorage.getStorageInfo()
     };
   }
@@ -282,6 +382,8 @@ export class RealTimeCDPEngine {
       syncLogs: this.syncLogs.slice(0, 30),
       dynamicOffers: this.dynamicOffers,
       metrics: this.getMetrics(),
+      goldenHealth: this.getGoldenHealth(),
+      pactOutcomes: this.getPactOutcomesSnapshot(),
       databricks: databricksService.getStatus()
     };
   }
@@ -327,6 +429,54 @@ export class RealTimeCDPEngine {
     }
 
     return result;
+  }
+
+  public replayMatchingDlqForField(
+    fieldKey: string,
+    transformItem: (rawPayload: Record<string, any>) => Record<string, any>
+  ): { replayedCount: number; failedCount: number } {
+    let replayedCount = 0;
+    let failedCount = 0;
+    const lowerKey = fieldKey.toLowerCase();
+
+    for (const item of this.dlq) {
+      if (item.status !== 'PENDING') continue;
+      if (!item.rawPayload || typeof item.rawPayload !== 'object' || Array.isArray(item.rawPayload)) {
+        continue;
+      }
+      const rawObj = item.rawPayload as Record<string, any>;
+      const payloadObj =
+        rawObj.payload && typeof rawObj.payload === 'object' && !Array.isArray(rawObj.payload)
+          ? (rawObj.payload as Record<string, any>)
+          : null;
+
+      const hasKeyTop = Object.keys(rawObj).some((k) => k.toLowerCase() === lowerKey);
+      const hasKeyNested = payloadObj
+        ? Object.keys(payloadObj).some((k) => k.toLowerCase() === lowerKey)
+        : false;
+      if (!hasKeyTop && !hasKeyNested) continue;
+
+      const transformedPayload = transformItem(rawObj);
+      const result = this.ingestEvent(
+        transformedPayload,
+        (item.channel as any) || 'Web SDK',
+        item.schemaId
+      );
+      item.retryCount += 1;
+      if (result.success) {
+        item.status = 'REPLAYED';
+        item.replayedAt = new Date().toISOString();
+        replayedCount += 1;
+      } else {
+        failedCount += 1;
+      }
+    }
+
+    if (replayedCount > 0 || failedCount > 0) {
+      this.persistToDisk();
+      this.broadcast({ type: 'dlq:updated', dlq: this.dlq });
+    }
+    return { replayedCount, failedCount };
   }
 
   public setDestinationEndpoint(destId: string, endpointUrl: string): boolean {
@@ -606,134 +756,111 @@ export class RealTimeCDPEngine {
       }
     }
 
-    // Step 0.5: Strict XDM Schema Type Validation (route malformed numeric types cleanly to DLQ)
-    const numericFields = [
-      'unit_price',
-      'price',
-      'quantity',
-      'qty',
-      'cart_total',
-      'cartTotal',
-      'cart_value',
-      'order_total',
-      'orderTotal',
-      'total_amount',
-      'amount',
-      'cart_items_count',
-      'cartItemsCount',
-      'abandoned_items'
-    ];
-    for (const field of numericFields) {
-      if (raw[field] !== undefined && raw[field] !== null && raw[field] !== '') {
-        const parsedNum = Number(raw[field]);
-        if (Number.isNaN(parsedNum) || !Number.isFinite(parsedNum) || parsedNum < 0) {
-          const dlqEntry: DeadLetterQueueItem = {
-            id: 'dlq_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 6),
-            receivedAt: new Date().toISOString(),
-            channel: sourceChannel,
-            schemaId,
-            errorCode: 'SCHEMA_VALIDATION_FAILED',
-            errorMessage: `XDM Field "${field}" expected non-negative number, received ${JSON.stringify(raw[field])}.`,
-            rawPayload: raw,
-            retryCount: 0,
-            status: 'PENDING'
-          };
-          this.dlq.unshift(dlqEntry);
-          this.persistToDisk();
-          this.broadcast({ type: 'dlq:new', item: dlqEntry, dlq: this.dlq });
+    // Step 0.5: Canonical Golden Schema v1 Normalization & Validation Gate
+    const isPactContext = schemaId === 'golden_pact_outcome_v1';
+    const validation = normalizeAndValidateGoldenRecord(raw, {
+      channel: sourceChannel,
+      isPactPostback: isPactContext,
+      defaultConsentSource: sourceChannel,
+    });
+    const nowValidatedIso = new Date().toISOString();
+    this.goldenStats.totalValidated += 1;
+    this.goldenStats.lastValidatedAt = nowValidatedIso;
 
-          return {
-            success: false,
-            eventId: incomingEventId || undefined,
-            profileId: '',
-            isNew: false,
-            isMerged: false,
-            latencyMs: Number((performance.now() - startTime).toFixed(2)),
-            message: `Schema Validation Rejected: "${field}" must be a valid non-negative number. Sent to DLQ.`,
-            matchedIdentifiers: [],
-            errorCode: 'SCHEMA_VALIDATION_FAILED'
-          };
-        }
+    const incomingPactId = String(raw.pact_id || raw.pactId || raw.campaign_id || raw.campaignId || '').trim();
+
+    if (!validation.valid) {
+      this.goldenStats.totalQuarantined += 1;
+      const primaryErr = validation.validationErrors[0];
+      const errCode = primaryErr?.code || 'SCHEMA_VALIDATION_FAILED';
+      const errMsg =
+        validation.quarantineReason ||
+        'Payload failed Canonical Golden Schema v1 validation. Routed to Quarantine/DLQ.';
+
+      if (incomingPactId) {
+        const pactBucket = this.ensurePactBucket(incomingPactId);
+        pactBucket.quarantinedCount += 1;
       }
-    }
 
-    // Step 1: Extract Identifiers across all canonical namespaces
-    let email = (raw.customer_email || raw.user_email || raw.email || raw.userEmail || '').trim().toLowerCase();
-    let cookieId = (raw.anon_cookie_id || raw.cookie_id || raw.cookieId || raw.cid || raw.ecid || '').trim();
-    let phone = (raw.contact_phone || raw.phone || raw.phoneNumber || '').trim();
-    let crmId = (raw.crm_id || raw.crmId || raw.sfdc_id || raw.customerId || '').trim();
-    let deviceToken = (raw.device_token || raw.deviceToken || raw.idfa || '').trim();
+      this.goldenStats.recentErrors = [
+        {
+          field: primaryErr?.field || 'payload',
+          code: errCode,
+          message: primaryErr?.message || errMsg,
+          timestamp: nowValidatedIso,
+          ...(incomingPactId ? { pactId: incomingPactId } : {}),
+        },
+        ...this.goldenStats.recentErrors,
+      ].slice(0, 20);
 
-    if (raw.identityMap && typeof raw.identityMap === 'object') {
-      if (raw.identityMap.email && raw.identityMap.email[0]?.id && !email) email = raw.identityMap.email[0].id.toLowerCase();
-      if (raw.identityMap.ECID && raw.identityMap.ECID[0]?.id && !cookieId) cookieId = raw.identityMap.ECID[0].id;
-    }
-
-    // Validation: Strict Identity Gating
-    if (!email && !cookieId && !phone && !crmId && !deviceToken) {
       const dlqEntry: DeadLetterQueueItem = {
         id: 'dlq_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 6),
-        receivedAt: new Date().toISOString(),
+        receivedAt: nowValidatedIso,
         channel: sourceChannel,
         schemaId,
-        errorCode: 'MISSING_PRIMARY_IDENTITY',
-        errorMessage: 'Payload has no identifiable namespace (missing email, cookie_id, crm_id, or phone). Rejected by strict identity gating.',
+        errorCode: errCode,
+        errorMessage: errMsg,
         rawPayload: raw,
         retryCount: 0,
-        status: 'PENDING'
+        status: 'PENDING',
       };
       this.dlq.unshift(dlqEntry);
       this.persistToDisk();
-      this.broadcast({ type: 'dlq:new', item: dlqEntry, dlq: this.dlq });
+      this.broadcast({
+        type: 'dlq:new',
+        item: dlqEntry,
+        dlq: this.dlq,
+        goldenHealth: this.getGoldenHealth(),
+        pactOutcomes: this.getPactOutcomesSnapshot(),
+      });
 
       return {
         success: false,
+        quarantined: true,
+        eventId: incomingEventId || undefined,
         profileId: '',
         isNew: false,
         isMerged: false,
         latencyMs: Number((performance.now() - startTime).toFixed(2)),
-        message: 'Validation Rejected: Payload must contain at least one identity (email, cookie_id, crm_id, phone, or device_token). Sent to DLQ.',
+        message: `Golden Schema v1 Quarantined (${errCode}): ${errMsg}`,
         matchedIdentifiers: [],
-        errorCode: 'MISSING_PRIMARY_IDENTITY'
+        errorCode: errCode,
+        validationErrors: validation.validationErrors,
+        schemaVersion: GOLDEN_SCHEMA_VERSION,
       };
     }
 
-    // Step 2: Normalize event type (preserving granular e-commerce events)
-    let rawEventType = String(raw.event_name || raw.eventType || raw.action || 'PageView').trim();
-    const evLower = rawEventType.toLowerCase();
-    if (evLower.includes('abandon')) rawEventType = 'CartAbandoned';
-    else if (evLower === 'cartviewed' || evLower === 'cart_viewed' || evLower === 'viewcart') rawEventType = 'CartViewed';
-    else if (evLower.includes('removecart') || evLower.includes('remove_from_cart') || evLower === 'removefromcart' || (evLower.includes('remove') && evLower.includes('cart'))) rawEventType = 'RemoveFromCart';
-    else if (evLower === 'checkoutexited' || evLower === 'checkout_exited') rawEventType = 'CheckoutExited';
-    else if (evLower.includes('checkout')) rawEventType = 'CheckoutStarted';
-    else if (evLower === 'wishlistremove' || evLower === 'wishlist_remove') rawEventType = 'WishlistRemove';
-    else if (evLower.includes('wishlist')) rawEventType = 'WishlistAdd';
-    else if (evLower === 'productview' || evLower === 'product_view') rawEventType = 'ProductView';
-    else if (evLower === 'productsort' || evLower === 'product_sort') rawEventType = 'ProductSort';
-    else if (evLower === 'promoapplied' || evLower === 'promo_applied') rawEventType = 'PromoApplied';
-    else if (evLower === 'shippingselected' || evLower === 'shipping_selected') rawEventType = 'ShippingSelected';
-    else if (evLower === 'paymentselected' || evLower === 'payment_selected') rawEventType = 'PaymentSelected';
-    else if (evLower === 'profiledetailsfilled' || evLower === 'profile_details_filled' || evLower === 'testprofilefilled' || evLower === 'test_profile_filled') rawEventType = 'ProfileDetailsFilled';
-    else if (evLower === 'customersignin' || evLower === 'customer_sign_in') rawEventType = 'CustomerSignIn';
-    else if (evLower === 'customersignout' || evLower === 'customer_sign_out') rawEventType = 'CustomerSignOut';
-    else if (evLower === 'receiptprinted' || evLower === 'receipt_printed') rawEventType = 'ReceiptPrinted';
-    else if (evLower === 'celebrationreplayed' || evLower === 'celebration_replayed') rawEventType = 'CelebrationReplayed';
-    else if (evLower.includes('search')) rawEventType = 'Search';
-    else if (evLower.includes('cart') || evLower === 'addtocart') rawEventType = 'AddToCart';
-    else if (evLower.includes('purchase') || evLower.includes('order') || raw.transaction_id || raw.orderTotal) rawEventType = 'Purchase';
-    else if (evLower.includes('ticket') || evLower.includes('support')) rawEventType = 'SupportTicket';
-    else if (evLower.includes('consent') || evLower.includes('opt')) rawEventType = 'ConsentUpdate';
-    else if (evLower.includes('identify') || evLower.includes('login') || evLower.includes('form')) rawEventType = 'FormSubmit';
+    // Valid Golden Record -> merge normalized flat attributes back for downstream profile/databricks updates
+    this.goldenStats.totalPassed += 1;
+    if (validation.event.consent_verified) {
+      this.goldenStats.consentVerifiedCount += 1;
+    } else {
+      this.goldenStats.consentBlockedCount += 1;
+    }
 
-    const eventType = rawEventType as CDPEvent['eventType'];
-    const nowIso = new Date().toISOString();
+    if (validation.event.pact_id) {
+      const pactBucket = this.ensurePactBucket(validation.event.pact_id);
+      if (validation.event.consent_verified && validation.event.verified) {
+        pactBucket.verifiedCount += 1;
+        pactBucket.totalValueUsd = Number((pactBucket.totalValueUsd + (validation.event.value_usd || 0)).toFixed(2));
+        pactBucket.lastVerifiedAt = validation.event.timestamp;
+        pactBucket.recentEvents = [validation.event, ...pactBucket.recentEvents].slice(0, 25);
+      } else {
+        pactBucket.consentRejectedCount += 1;
+      }
+    }
 
-    const matchedIdentifiers: string[] = [];
-    if (email) matchedIdentifiers.push(`email:${email}`);
-    if (cookieId) matchedIdentifiers.push(`cookie:${cookieId}`);
-    if (phone) matchedIdentifiers.push(`phone:${phone}`);
-    if (crmId) matchedIdentifiers.push(`crmId:${crmId}`);
-    if (deviceToken) matchedIdentifiers.push(`device:${deviceToken}`);
+    raw = validation.normalizedFlat;
+
+    const email = validation.profile.identifiers.email || '';
+    const cookieId = validation.profile.identifiers.cookie_id || '';
+    const phone = validation.profile.identifiers.phone || '';
+    const crmId = validation.profile.identifiers.crm_id || '';
+    const deviceToken = validation.profile.identifiers.device_token || '';
+
+    const eventType = validation.event.event_type as CDPEvent['eventType'];
+    const nowIso = validation.event.timestamp || nowValidatedIso;
+    const matchedIdentifiers = [...validation.identifiersFound];
 
     const isAnonEmail = (val?: string) =>
       !val ||
@@ -811,10 +938,18 @@ export class RealTimeCDPEngine {
         linkedByEvent: `Live Ingestion Bridge (${eventType})`
       });
 
+      const incomingExtensible =
+        raw.extensible_traits && typeof raw.extensible_traits === 'object' && !Array.isArray(raw.extensible_traits)
+          ? raw.extensible_traits
+          : undefined;
       const eventSpend = eventType === 'Purchase'
-        ? (Number(raw.order_total || raw.total_amount || raw.orderTotal || raw.amount || 0) || 0)
+        ? (Number(raw.order_total || raw.total_amount || raw.orderTotal || raw.amount || raw.totalSpend || 0) || 0)
         : 0;
       const totalSpendCalc = (primaryProf.attributes.totalSpend || 0) + (secondaryProf.attributes.totalSpend || 0) + eventSpend;
+
+      const explicitMergeTier = (raw.customer_tier || raw.customerTier) && ['Bronze', 'Silver', 'Gold', 'Platinum', 'VIP'].includes(String(raw.customer_tier || raw.customerTier))
+        ? ((raw.customer_tier || raw.customerTier) as CustomerProfile['attributes']['customerTier'])
+        : undefined;
 
       targetProfile = {
         ...primaryProf,
@@ -826,9 +961,18 @@ export class RealTimeCDPEngine {
           ...primaryProf.attributes,
           totalSpend: Number(totalSpendCalc.toFixed(2)),
           purchaseCount: (primaryProf.attributes.purchaseCount || 0) + (secondaryProf.attributes.purchaseCount || 0) + (eventType === 'Purchase' ? 1 : 0),
-          customerTier: raw.customer_tier && ['Silver', 'Gold', 'Platinum', 'VIP'].includes(String(raw.customer_tier))
-            ? (raw.customer_tier as CustomerProfile['attributes']['customerTier'])
-            : (totalSpendCalc >= 2500 ? 'VIP' : (totalSpendCalc >= 1000 ? 'Platinum' : (totalSpendCalc >= 500 ? 'Gold' : 'Silver')))
+          ...(raw.country ? { country: String(raw.country) } : {}),
+          ...(raw.preferredCategory || raw.category ? { preferredCategory: String(raw.preferredCategory || raw.category) } : {}),
+          customerTier: explicitMergeTier || (totalSpendCalc >= 2500 ? 'VIP' : (totalSpendCalc >= 1000 ? 'Platinum' : (totalSpendCalc >= 500 ? 'Gold' : 'Silver'))),
+          ...((primaryProf.attributes.extensibleTraits || secondaryProf.attributes.extensibleTraits || incomingExtensible)
+            ? {
+                extensibleTraits: {
+                  ...(secondaryProf.attributes.extensibleTraits || {}),
+                  ...(primaryProf.attributes.extensibleTraits || {}),
+                  ...(incomingExtensible || {}),
+                },
+              }
+            : {}),
         },
         consent: typeof raw.gdpr_consent === 'boolean'
           ? {
@@ -906,7 +1050,7 @@ export class RealTimeCDPEngine {
         });
       }
 
-      const eventSpend = eventType === 'Purchase' ? (Number(raw.order_total || raw.total_amount || raw.orderTotal || raw.amount || 0) || 0) : 0;
+      const eventSpend = eventType === 'Purchase' ? (Number(raw.order_total || raw.total_amount || raw.orderTotal || raw.amount || raw.totalSpend || 0) || 0) : 0;
       const newSpend = Number(((existing.attributes.totalSpend || 0) + eventSpend).toFixed(2));
       const hasIncomingCartVal = raw.cart_total !== undefined || raw.cartTotal !== undefined || raw.cart_value !== undefined;
       const incomingCartVal = hasIncomingCartVal
@@ -927,7 +1071,7 @@ export class RealTimeCDPEngine {
               lastAbandonedItems: Array.isArray(raw.items) ? raw.items.map((it: any) => it.name || it.sku).filter(Boolean) : existing.attributes.lastAbandonedItems,
             }
           : {}),
-        ...(raw.category ? { preferredCategory: String(raw.category) } : {}),
+        ...(raw.preferredCategory || raw.category ? { preferredCategory: String(raw.preferredCategory || raw.category) } : {}),
       };
 
       const nextPredictions = { ...existing.predictions };
@@ -951,12 +1095,17 @@ export class RealTimeCDPEngine {
         nextPredictions.calculatedAt = nowIso;
       }
 
-      const explicitTier = raw.customer_tier && ['Silver', 'Gold', 'Platinum', 'VIP'].includes(String(raw.customer_tier))
-        ? (raw.customer_tier as CustomerProfile['attributes']['customerTier'])
+      const explicitTier = (raw.customer_tier || raw.customerTier) && ['Bronze', 'Silver', 'Gold', 'Platinum', 'VIP'].includes(String(raw.customer_tier || raw.customerTier))
+        ? ((raw.customer_tier || raw.customerTier) as CustomerProfile['attributes']['customerTier'])
         : undefined;
       const computedTier = newSpend >= 2500
         ? 'VIP'
         : (newSpend >= 1000 ? 'Platinum' : (newSpend >= 500 ? 'Gold' : existing.attributes.customerTier));
+
+      const incomingUpdateExtensible =
+        raw.extensible_traits && typeof raw.extensible_traits === 'object' && !Array.isArray(raw.extensible_traits)
+          ? raw.extensible_traits
+          : undefined;
 
       const resolvedExistingName =
         raw.fullName ||
@@ -970,12 +1119,13 @@ export class RealTimeCDPEngine {
         avatarUrl: getDeterministicAvatarForPerson(resolvedExistingName) ?? existing.avatarUrl,
         identities: updatedIdentities,
         lastActiveAt: nowIso,
-        consent: (typeof raw.gdpr_consent === 'boolean' || typeof raw.ccpa_opt_out === 'boolean' || typeof raw.marketing_email_consent === 'boolean')
+        consent: (typeof raw.gdpr_consent === 'boolean' || typeof raw.ccpa_opt_out === 'boolean' || typeof raw.marketing_email_consent === 'boolean' || typeof raw.third_party_sharing_consent === 'boolean')
           ? {
               ...existing.consent,
               ...(typeof raw.gdpr_consent === 'boolean' ? { gdprConsent: raw.gdpr_consent } : {}),
               ...(typeof raw.ccpa_opt_out === 'boolean' ? { ccpaOptOut: raw.ccpa_opt_out } : {}),
               ...(typeof raw.marketing_email_consent === 'boolean' ? { marketingEmailConsent: raw.marketing_email_consent } : {}),
+              ...(typeof raw.third_party_sharing_consent === 'boolean' ? { thirdPartySharingConsent: raw.third_party_sharing_consent } : {}),
               lastUpdated: nowIso,
               consentSource: sourceChannel
             }
@@ -989,7 +1139,16 @@ export class RealTimeCDPEngine {
           ...updatedCartAttrs,
           ...(raw.firstName ? { firstName: raw.firstName } : {}),
           ...(raw.lastName ? { lastName: raw.lastName } : {}),
-          ...(raw.city ? { city: raw.city } : {})
+          ...(raw.city ? { city: raw.city } : {}),
+          ...(raw.country ? { country: raw.country } : {}),
+          ...((existing.attributes.extensibleTraits || incomingUpdateExtensible)
+            ? {
+                extensibleTraits: {
+                  ...(existing.attributes.extensibleTraits || {}),
+                  ...(incomingUpdateExtensible || {}),
+                },
+              }
+            : {}),
         },
         predictions: nextPredictions,
         events: [
@@ -1017,7 +1176,7 @@ export class RealTimeCDPEngine {
       if (phone) newIdentities.push({ id: 'id_' + Math.random().toString(36).substring(2, 8), type: 'phone', value: phone, firstSeen: nowIso, lastSeen: nowIso, source: sourceChannel });
       if (crmId) newIdentities.push({ id: 'id_' + Math.random().toString(36).substring(2, 8), type: 'crmId', value: crmId, firstSeen: nowIso, lastSeen: nowIso, source: sourceChannel });
 
-      const initialSpend = eventType === 'Purchase' ? (Number(raw.order_total || raw.total_amount || raw.orderTotal || raw.amount || 0) || 0) : 0;
+      const initialSpend = eventType === 'Purchase' ? (Number(raw.order_total || raw.total_amount || raw.orderTotal || raw.amount || raw.totalSpend || 0) || 0) : 0;
       const activeCartValue = eventType === 'Purchase' ? 0 : Number(raw.cart_total ?? raw.cartTotal ?? raw.cart_value ?? (eventType === 'AddToCart' ? (raw.unit_price || raw.price || 0) : 0));
       const cartItemsCount = eventType === 'Purchase' ? 0 : Number(raw.cart_items_count ?? raw.cartItemsCount ?? raw.abandoned_items ?? (eventType === 'AddToCart' ? (raw.quantity || 1) : 0));
 
@@ -1038,9 +1197,14 @@ export class RealTimeCDPEngine {
         ? getDeterministicAvatarForPerson(resolvedNewName)
         : undefined;
 
-      const explicitNewTier = raw.customer_tier && ['Silver', 'Gold', 'Platinum', 'VIP'].includes(String(raw.customer_tier))
-        ? (raw.customer_tier as CustomerProfile['attributes']['customerTier'])
+      const explicitNewTier = (raw.customer_tier || raw.customerTier) && ['Bronze', 'Silver', 'Gold', 'Platinum', 'VIP'].includes(String(raw.customer_tier || raw.customerTier))
+        ? ((raw.customer_tier || raw.customerTier) as CustomerProfile['attributes']['customerTier'])
         : undefined;
+
+      const incomingNewExtensible =
+        raw.extensible_traits && typeof raw.extensible_traits === 'object' && !Array.isArray(raw.extensible_traits)
+          ? raw.extensible_traits
+          : undefined;
 
       targetProfile = {
         id: newId,
@@ -1057,26 +1221,27 @@ export class RealTimeCDPEngine {
           lastName: raw.lastName || '',
           city: raw.city || 'San Francisco',
           state: 'CA',
-          country: 'US',
+          country: raw.country || 'US',
           customerTier: explicitNewTier || (initialSpend >= 2500 ? 'VIP' : initialSpend >= 1000 ? 'Platinum' : initialSpend >= 500 ? 'Gold' : 'Silver'),
           totalSpend: initialSpend,
           purchaseCount: eventType === 'Purchase' ? 1 : 0,
           loyaltyPoints: 100 + Math.floor(initialSpend),
-          preferredCategory: raw.category || 'Cloud Hardware',
+          preferredCategory: raw.preferredCategory || raw.category || 'Cloud Hardware',
           activeCartValue,
           cartItemsCount,
           abandonedCartCount: eventType === 'CartAbandoned' ? 1 : 0,
           lastAbandonedCartTotal: eventType === 'CartAbandoned' ? activeCartValue : 0,
-          lastAbandonedItems: eventType === 'CartAbandoned' && Array.isArray(raw.items) ? raw.items.map((it: any) => it.name || it.sku).filter(Boolean) : undefined
+          lastAbandonedItems: eventType === 'CartAbandoned' && Array.isArray(raw.items) ? raw.items.map((it: any) => it.name || it.sku).filter(Boolean) : undefined,
+          ...(incomingNewExtensible ? { extensibleTraits: { ...incomingNewExtensible } } : {}),
         },
         consent: {
-          gdprConsent: typeof raw.gdpr_consent === 'boolean' ? raw.gdpr_consent : true,
-          ccpaOptOut: false,
-          marketingEmailConsent: true,
-          thirdPartySharingConsent: false,
+          gdprConsent: validation.profile.consent.gdpr_consent,
+          ccpaOptOut: validation.profile.consent.ccpa_opt_out,
+          marketingEmailConsent: validation.profile.consent.marketing_email_consent,
+          thirdPartySharingConsent: validation.profile.consent.third_party_sharing_consent,
           sensitiveDataAllowed: false,
-          lastUpdated: nowIso,
-          consentSource: sourceChannel
+          lastUpdated: validation.profile.consent.consent_timestamp || nowIso,
+          consentSource: validation.profile.consent.consent_source || sourceChannel
         },
         predictions: {
           churnRisk: eventType === 'CartAbandoned' ? 54 : 14,
@@ -1223,6 +1388,8 @@ export class RealTimeCDPEngine {
       isNew,
       latencyMs,
       metrics: this.getMetrics(),
+      goldenHealth: this.getGoldenHealth(),
+      pactOutcomes: this.getPactOutcomesSnapshot(),
       databricks: databricksStatus
     });
 
@@ -1236,6 +1403,10 @@ export class RealTimeCDPEngine {
       latencyMs,
       message: isMerged ? `Identity Collision Resolved: 2 profiles merged into ${targetProfile.id}` : (isNew ? `New unified profile created: ${targetProfile.id}` : `Profile ${targetProfile.id} updated`),
       matchedIdentifiers,
+      schemaVersion: GOLDEN_SCHEMA_VERSION,
+      userKey: validation.userKey,
+      consentVerified: validation.event.consent_verified,
+      goldenEvent: validation.event,
       audiencesQualified: qualifiedAudienceNames,
       egressDispatched: egressCount,
       databricksSynced: true,

@@ -209,6 +209,7 @@ export interface CustomerProfile {
     abandonedCartCount?: number;
     lastAbandonedCartTotal?: number;
     lastAbandonedItems?: string[];
+    extensibleTraits?: Record<string, any>;
   };
   consent: PrivacyConsent;
   predictions: AIPredictions;
@@ -723,7 +724,21 @@ export interface DeadLetterQueueItem {
   receivedAt: string;
   channel: string;
   schemaId?: string;
-  errorCode: 'SCHEMA_VALIDATION_FAILED' | 'MISSING_PRIMARY_IDENTITY' | 'INVALID_JSON_FORMAT' | 'CORRUPT_PAYLOAD' | 'RATE_LIMIT_EXCEEDED';
+  errorCode:
+    | 'SCHEMA_VALIDATION_FAILED'
+    | 'MISSING_PRIMARY_IDENTITY'
+    | 'INVALID_JSON_FORMAT'
+    | 'CORRUPT_PAYLOAD'
+    | 'RATE_LIMIT_EXCEEDED'
+    | 'UNSUPPORTED_SCHEMA_VERSION'
+    | 'INVALID_EMAIL_FORMAT'
+    | 'INVALID_TIMESTAMP'
+    | 'INVALID_EVENT_TYPE'
+    | 'INVALID_NUMERIC_VALUE'
+    | 'INVALID_BOOLEAN_FLAG'
+    | 'INVALID_CUSTOMER_TIER'
+    | 'MISSING_PACT_ID'
+    | 'INVALID_IDENTIFIER_TYPE';
   errorMessage: string;
   rawPayload: Record<string, any> | string;
   retryCount: number;
@@ -809,6 +824,32 @@ export interface DatabricksQueryResult {
   executionTimeMs: number;
   bytesScanned: string;
   message?: string;
+}
+
+export interface SourceMappingRule {
+  sourceColumn: string;
+  targetField: string;
+  transform: string;
+}
+
+export interface SourceMappingContract {
+  sourceKey: string;
+  sourceLabel: string;
+  channel: CDPEvent['channel'];
+  rules: SourceMappingRule[];
+  updatedAt: string;
+}
+
+export interface SchemaDriftEntry {
+  id: string;
+  sourceKey: string;
+  fieldKey: string;
+  sampleValue: string;
+  occurrences: number;
+  firstSeen: string;
+  lastSeen: string;
+  status: 'UNMAPPED' | 'MAPPED' | 'EXTENSIBLE' | 'IGNORED';
+  mappedTarget?: string;
 }
 
 

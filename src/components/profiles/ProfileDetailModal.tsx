@@ -285,6 +285,23 @@ export const ProfileDetailModal: React.FC<ProfileDetailModalProps> = ({ profile,
                   </div>
                 </div>
               </div>
+
+              {profile.attributes?.extensibleTraits &&
+                Object.keys(profile.attributes.extensibleTraits).length > 0 && (
+                  <div className="p-3.5 bg-[#FFFFFF] rounded border border-[#E1E5EA] space-y-2">
+                    <h4 className="font-semibold text-[#1E2229] text-[11px] uppercase tracking-wider">
+                      Extensible Traits ({Object.keys(profile.attributes.extensibleTraits).length})
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
+                      {Object.entries(profile.attributes.extensibleTraits).map(([k, v]) => (
+                        <div key={k} className="flex justify-between py-1 border-b border-[#F2F4F7] gap-2">
+                          <span className="font-mono text-[#475569] truncate">{k}</span>
+                          <span className="font-semibold text-[#1E2229] truncate">{String(v ?? '—')}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
             </div>
           )}
 

@@ -10,10 +10,15 @@ import {
 } from '../types/cdp';
 
 export interface BronzeEcommerceRow {
+  schema_version: string;
   event_id: string;
   event_timestamp: string;
   event_type: string;
   channel: string;
+  user_key: string;
+  pact_id: string;
+  verified: boolean;
+  consent_verified: boolean;
   ecid: string;
   customer_email: string;
   profile_id: string;
@@ -30,7 +35,9 @@ export interface BronzeEcommerceRow {
 }
 
 export interface SilverUnifiedProfileRow {
+  schema_version: string;
   profile_id: string;
+  user_key: string;
   unified_name: string;
   primary_email: string;
   customer_tier: string;
@@ -44,6 +51,7 @@ export interface SilverUnifiedProfileRow {
   predicted_ltv: number;
   gdpr_consent: boolean;
   ccpa_opt_out: boolean;
+  consent_verified: boolean;
   qualifying_audiences: string;
   last_active_at: string;
 }
@@ -218,10 +226,15 @@ class DatabricksLakehouseService {
         rowCount: this.store.bronzeEvents.length,
         lastUpdatedAt: this.store.bronzeEvents[0]?.event_timestamp || now,
         columns: [
+          { name: 'schema_version', type: 'STRING', nullable: false },
           { name: 'event_id', type: 'STRING', nullable: false },
           { name: 'event_timestamp', type: 'TIMESTAMP', nullable: false },
           { name: 'event_type', type: 'STRING', nullable: false },
           { name: 'channel', type: 'STRING', nullable: false },
+          { name: 'user_key', type: 'STRING', nullable: false },
+          { name: 'pact_id', type: 'STRING', nullable: true },
+          { name: 'verified', type: 'BOOLEAN', nullable: false },
+          { name: 'consent_verified', type: 'BOOLEAN', nullable: false },
           { name: 'ecid', type: 'STRING', nullable: true },
           { name: 'customer_email', type: 'STRING', nullable: true },
           { name: 'profile_id', type: 'STRING', nullable: false },
@@ -240,11 +253,13 @@ class DatabricksLakehouseService {
         tableName: 'silver_unified_profiles',
         layer: 'Silver',
         fullPath: this.getFullTableName('silver_unified_profiles'),
-        description: 'Deduplicated Customer 360 profiles merged with deterministic ECID-to-Email identity stitching.',
+        description: 'Deduplicated Customer 360 profiles merged with deterministic ECID-to-Email identity stitching and Golden Schema v1 consent flags.',
         rowCount: this.store.silverProfiles.length,
         lastUpdatedAt: this.store.silverProfiles[0]?.last_active_at || now,
         columns: [
+          { name: 'schema_version', type: 'STRING', nullable: false },
           { name: 'profile_id', type: 'STRING', nullable: false },
+          { name: 'user_key', type: 'STRING', nullable: false },
           { name: 'unified_name', type: 'STRING', nullable: false },
           { name: 'primary_email', type: 'STRING', nullable: false },
           { name: 'customer_tier', type: 'STRING', nullable: false },
@@ -258,6 +273,7 @@ class DatabricksLakehouseService {
           { name: 'predicted_ltv', type: 'DOUBLE', nullable: false },
           { name: 'gdpr_consent', type: 'BOOLEAN', nullable: false },
           { name: 'ccpa_opt_out', type: 'BOOLEAN', nullable: false },
+          { name: 'consent_verified', type: 'BOOLEAN', nullable: false },
           { name: 'qualifying_audiences', type: 'STRING', nullable: true },
           { name: 'last_active_at', type: 'TIMESTAMP', nullable: false },
         ],
@@ -431,10 +447,15 @@ class DatabricksLakehouseService {
       );
       await this.executeCloudSqlStatement(
         `CREATE TABLE IF NOT EXISTS ${this.getFullTableName('bronze_ecommerce_events')} (
+          schema_version STRING,
           event_id STRING,
           event_timestamp STRING,
           event_type STRING,
           channel STRING,
+          user_key STRING,
+          pact_id STRING,
+          verified BOOLEAN,
+          consent_verified BOOLEAN,
           ecid STRING,
           customer_email STRING,
           profile_id STRING,
@@ -452,7 +473,9 @@ class DatabricksLakehouseService {
       );
       await this.executeCloudSqlStatement(
         `CREATE TABLE IF NOT EXISTS ${this.getFullTableName('silver_unified_profiles')} (
+          schema_version STRING,
           profile_id STRING,
+          user_key STRING,
           unified_name STRING,
           primary_email STRING,
           customer_tier STRING,
@@ -466,6 +489,7 @@ class DatabricksLakehouseService {
           predicted_ltv DOUBLE,
           gdpr_consent BOOLEAN,
           ccpa_opt_out BOOLEAN,
+          consent_verified BOOLEAN,
           qualifying_audiences STRING,
           last_active_at STRING
         ) USING DELTA`
@@ -527,8 +551,20 @@ class DatabricksLakehouseService {
   }
 
   private upsertSilverAndGold(profile: CustomerProfile): void {
+    const firstStrong = profile.identities?.find((i) => i.type === 'email' || i.type === 'crmId' || i.type === 'phone') || profile.identities?.[0];
+    const resolvedUserKey =
+      profile.attributes?.extensibleTraits?.user_key ||
+      (profile.primaryEmail && !profile.primaryEmail.includes('anonymous@')
+        ? `email:${profile.primaryEmail.toLowerCase()}`
+        : firstStrong
+        ? `${firstStrong.type}:${firstStrong.value}`
+        : `profile:${profile.id}`);
+    const consentVerified = Boolean(profile.consent?.gdprConsent) && !Boolean(profile.consent?.ccpaOptOut);
+
     const silverRow: SilverUnifiedProfileRow = {
+      schema_version: 'v1',
       profile_id: profile.id,
+      user_key: String(resolvedUserKey),
       unified_name: profile.unifiedName,
       primary_email: profile.primaryEmail,
       customer_tier: profile.attributes?.customerTier || 'Silver',
@@ -542,6 +578,7 @@ class DatabricksLakehouseService {
       predicted_ltv: Number((profile.predictions?.predictedLtv || 0).toFixed(2)),
       gdpr_consent: Boolean(profile.consent?.gdprConsent),
       ccpa_opt_out: Boolean(profile.consent?.ccpaOptOut),
+      consent_verified: consentVerified,
       qualifying_audiences: (profile.qualifyingAudienceIds || []).join(', '),
       last_active_at: profile.lastActiveAt,
     };
@@ -620,12 +657,31 @@ class DatabricksLakehouseService {
   public recordEvent(event: CDPEvent, profile: CustomerProfile): DatabricksConnectionStatus {
     const start = performance.now();
     const raw = event.payload || {};
+    const consentVerified =
+      typeof raw.consent_verified === 'boolean'
+        ? raw.consent_verified
+        : Boolean(profile.consent?.gdprConsent) && !Boolean(profile.consent?.ccpaOptOut);
+    const resolvedUserKey = String(
+      raw.user_key ||
+        (event.identifiers?.email
+          ? `email:${event.identifiers.email}`
+          : event.identifiers?.crmId
+          ? `crmId:${event.identifiers.crmId}`
+          : event.identifiers?.cookieId
+          ? `cookie:${event.identifiers.cookieId}`
+          : `profile:${profile.id}`)
+    );
 
     const bronzeRow: BronzeEcommerceRow = {
+      schema_version: String(raw.schema_version || 'v1'),
       event_id: event.id,
       event_timestamp: event.timestamp,
       event_type: event.eventType,
       channel: event.channel,
+      user_key: resolvedUserKey,
+      pact_id: String(raw.pact_id || raw.pactId || ''),
+      verified: typeof raw.verified === 'boolean' ? raw.verified : consentVerified,
+      consent_verified: consentVerified,
       ecid: event.identifiers?.cookieId || raw.anon_cookie_id || '',
       customer_email: event.identifiers?.email || profile.primaryEmail || '',
       profile_id: profile.id,
@@ -636,8 +692,8 @@ class DatabricksLakehouseService {
       unit_price: Number(raw.unit_price ?? raw.price ?? 0),
       cart_total: Number(raw.cart_total ?? raw.cartTotal ?? raw.cart_value ?? profile.attributes?.activeCartValue ?? 0),
       order_total: event.eventType === 'Purchase'
-        ? Number(raw.order_total ?? raw.orderTotal ?? raw.total_amount ?? raw.amount ?? 0)
-        : Number(raw.order_total ?? raw.orderTotal ?? 0),
+        ? Number(raw.order_total ?? raw.orderTotal ?? raw.total_amount ?? raw.amount ?? raw.value_usd ?? 0)
+        : Number(raw.order_total ?? raw.orderTotal ?? raw.value_usd ?? 0),
       search_query: String(raw.search_query || raw.searchQuery || raw.query || ''),
       abandon_reason: String(raw.abandon_reason || raw.abandonReason || ''),
       raw_payload_json: JSON.stringify(raw).slice(0, 1500),
@@ -660,7 +716,7 @@ class DatabricksLakehouseService {
       mode,
       latencyMs,
       status: 'SUCCESS',
-      message: `Streamed ${event.eventType} (${profile.unifiedName}) -> Bronze append & Silver/Gold Delta merge.`,
+      message: `Streamed Golden ${bronzeRow.schema_version} ${event.eventType} (${profile.unifiedName}) -> Bronze append & Silver/Gold Delta merge.`,
     });
 
     this.storage.saveDebounced(this.store);
@@ -677,10 +733,15 @@ class DatabricksLakehouseService {
 
   private async pushRowToCloudBackground(row: BronzeEcommerceRow): Promise<void> {
     const insertSql = `INSERT INTO ${this.getFullTableName('bronze_ecommerce_events')} VALUES (
+      ${escapeSqlString(row.schema_version)},
       ${escapeSqlString(row.event_id)},
       ${escapeSqlString(row.event_timestamp)},
       ${escapeSqlString(row.event_type)},
       ${escapeSqlString(row.channel)},
+      ${escapeSqlString(row.user_key)},
+      ${escapeSqlString(row.pact_id)},
+      ${escapeSqlString(row.verified)},
+      ${escapeSqlString(row.consent_verified)},
       ${escapeSqlString(row.ecid)},
       ${escapeSqlString(row.customer_email)},
       ${escapeSqlString(row.profile_id)},
@@ -705,11 +766,29 @@ class DatabricksLakehouseService {
       (prof.events || []).forEach((ev) => {
         if (!this.store.bronzeEvents.some((b) => b.event_id === ev.id)) {
           const raw = ev.payload || {};
+          const consentVerified =
+            typeof raw.consent_verified === 'boolean'
+              ? raw.consent_verified
+              : Boolean(prof.consent?.gdprConsent) && !Boolean(prof.consent?.ccpaOptOut);
           this.store.bronzeEvents.push({
+            schema_version: String(raw.schema_version || 'v1'),
             event_id: ev.id,
             event_timestamp: ev.timestamp,
             event_type: ev.eventType,
             channel: ev.channel,
+            user_key: String(
+              raw.user_key ||
+                (ev.identifiers?.email
+                  ? `email:${ev.identifiers.email}`
+                  : ev.identifiers?.crmId
+                  ? `crmId:${ev.identifiers.crmId}`
+                  : ev.identifiers?.cookieId
+                  ? `cookie:${ev.identifiers.cookieId}`
+                  : `profile:${prof.id}`)
+            ),
+            pact_id: String(raw.pact_id || raw.pactId || ''),
+            verified: typeof raw.verified === 'boolean' ? raw.verified : consentVerified,
+            consent_verified: consentVerified,
             ecid: ev.identifiers?.cookieId || raw.anon_cookie_id || '',
             customer_email: ev.identifiers?.email || prof.primaryEmail || '',
             profile_id: prof.id,
@@ -720,8 +799,8 @@ class DatabricksLakehouseService {
             unit_price: Number(raw.unit_price ?? raw.price ?? 0),
             cart_total: Number(raw.cart_total ?? raw.cartTotal ?? raw.cart_value ?? 0),
             order_total: ev.eventType === 'Purchase'
-              ? Number(raw.order_total ?? raw.orderTotal ?? raw.total_amount ?? raw.amount ?? 0)
-              : Number(raw.order_total ?? raw.orderTotal ?? 0),
+              ? Number(raw.order_total ?? raw.orderTotal ?? raw.total_amount ?? raw.amount ?? raw.value_usd ?? 0)
+              : Number(raw.order_total ?? raw.orderTotal ?? raw.value_usd ?? 0),
             search_query: String(raw.search_query || raw.searchQuery || ''),
             abandon_reason: String(raw.abandon_reason || raw.abandonReason || ''),
             raw_payload_json: JSON.stringify(raw).slice(0, 1500),

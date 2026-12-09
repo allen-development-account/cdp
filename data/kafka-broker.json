@@ -1,0 +1,95 @@
+{
+  "cluster": {
+    "bootstrapServers": "xlr8-kafka-edge:9092",
+    "securityProtocol": "PLAINTEXT",
+    "saslMechanism": "PLAIN",
+    "clusterId": "xlr8_kafka_prod_cluster",
+    "lastVerifiedAt": "2026-12-08T17:17:35.146Z",
+    "reachable": true,
+    "probeLatencyMs": 1.24,
+    "mode": "embedded_edge"
+  },
+  "topics": {
+    "cdp.events.raw": {
+      "name": "cdp.events.raw",
+      "partitions": 6,
+      "replicationFactor": 3,
+      "partitionLogs": {
+        "0": [],
+        "1": [],
+        "2": [],
+        "3": [],
+        "4": [],
+        "5": []
+      },
+      "highWatermarks": {
+        "0": 0,
+        "1": 0,
+        "2": 0,
+        "3": 0,
+        "4": 0,
+        "5": 0
+      },
+      "createdAt": "2026-12-08T18:15:59.975Z",
+      "totalMessages": 0
+    },
+    "cdp.ecommerce.orders": {
+      "name": "cdp.ecommerce.orders",
+      "partitions": 6,
+      "replicationFactor": 3,
+      "partitionLogs": {
+        "0": [],
+        "1": [],
+        "2": [],
+        "3": [],
+        "4": [],
+        "5": []
+      },
+      "highWatermarks": {
+        "0": 0,
+        "1": 0,
+        "2": 0,
+        "3": 0,
+        "4": 0,
+        "5": 0
+      },
+      "createdAt": "2026-12-08T18:15:59.975Z",
+      "totalMessages": 0
+    },
+    "cdp.identity.updates": {
+      "name": "cdp.identity.updates",
+      "partitions": 4,
+      "replicationFactor": 3,
+      "partitionLogs": {
+        "0": [],
+        "1": [],
+        "2": [],
+        "3": []
+      },
+      "highWatermarks": {
+        "0": 0,
+        "1": 0,
+        "2": 0,
+        "3": 0
+      },
+      "createdAt": "2026-12-08T18:15:59.975Z",
+      "totalMessages": 0
+    }
+  },
+  "consumerGroups": {
+    "xlr8-golden-schema-cg::cdp.events.raw": {
+      "groupId": "xlr8-golden-schema-cg",
+      "topic": "cdp.events.raw",
+      "autoOffsetReset": "earliest",
+      "committedOffsets": {
+        "0": 0,
+        "1": 0,
+        "2": 0,
+        "3": 0,
+        "4": 0,
+        "5": 0
+      },
+      "updatedAt": "2026-12-08T18:15:59.975Z"
+    }
+  }
+}

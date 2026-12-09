@@ -1,10 +1,272 @@
 {
-  "profiles": [],
+  "profiles": [
+    {
+      "id": "prof_mxf0sq1e_7grt",
+      "unifiedName": "Drifted Buyer",
+      "primaryEmail": "drifted.buyer@example.com",
+      "avatarUrl": "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23EDE9FE%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23DDD6FE%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%22100%22%20height%3D%22100%22%20fill%3D%22url(%23g)%22%2F%3E%3Cpath%20d%3D%22M14%20100%20C16%2077%2033%2072%2050%2072%20C67%2072%2084%2077%2086%20100%20Z%22%20fill%3D%22%231D4ED8%22%2F%3E%3Cpath%20d%3D%22M40%2073%20L50%2085%20L60%2073%20Z%22%20fill%3D%22%23FFFFFF%22%20opacity%3D%220.95%22%2F%3E%3Crect%20x%3D%2243%22%20y%3D%2261%22%20width%3D%2214%22%20height%3D%2214%22%20rx%3D%225%22%20fill%3D%22%23D9A077%22%2F%3E%3Ccircle%20cx%3D%2229%22%20cy%3D%2249%22%20r%3D%224%22%20fill%3D%22%23D9A077%22%2F%3E%3Ccircle%20cx%3D%2271%22%20cy%3D%2249%22%20r%3D%224%22%20fill%3D%22%23D9A077%22%2F%3E%3Cellipse%20cx%3D%2250%22%20cy%3D%2247%22%20rx%3D%2220%22%20ry%3D%2222%22%20fill%3D%22%23D9A077%22%2F%3E%3Cpath%20d%3D%22M28%2042%20C27%2023%2073%2022%2072%2042%20C67%2032%2058%2029%2044%2031%20C36%2032%2031%2035%2028%2042%20Z%22%20fill%3D%22%235C3A21%22%2F%3E%3Ccircle%20cx%3D%2241%22%20cy%3D%2247%22%20r%3D%222.2%22%20fill%3D%22%231E293B%22%2F%3E%3Ccircle%20cx%3D%2259%22%20cy%3D%2247%22%20r%3D%222.2%22%20fill%3D%22%231E293B%22%2F%3E%3Cpath%20d%3D%22M44%2057%20Q50%2061%2056%2057%22%20stroke%3D%22%238C4A3A%22%20stroke-width%3D%221.9%22%20stroke-linecap%3D%22round%22%20fill%3D%22none%22%2F%3E%3Cg%20stroke%3D%22%231E293B%22%20stroke-width%3D%221.6%22%20fill%3D%22none%22%3E%3Crect%20x%3D%2235%22%20y%3D%2244%22%20width%3D%2211%22%20height%3D%227%22%20rx%3D%222.5%22%2F%3E%3Crect%20x%3D%2254%22%20y%3D%2244%22%20width%3D%2211%22%20height%3D%227%22%20rx%3D%222.5%22%2F%3E%3Cline%20x1%3D%2246%22%20y1%3D%2247.5%22%20x2%3D%2254%22%20y2%3D%2247.5%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E",
+      "createdAt": "2026-12-08T18:15:59.954Z",
+      "lastActiveAt": "2026-12-08T18:15:59.963Z",
+      "identities": [
+        {
+          "id": "id_w8v6z9",
+          "type": "email",
+          "value": "drifted.buyer@example.com",
+          "firstSeen": "2026-12-08T18:15:59.954Z",
+          "lastSeen": "2026-12-08T18:15:59.954Z",
+          "source": "Web SDK",
+          "isPrimary": true
+        }
+      ],
+      "identityLinks": [],
+      "attributes": {
+        "firstName": "drifted.buyer",
+        "lastName": "",
+        "city": "San Francisco",
+        "state": "CA",
+        "country": "US",
+        "customerTier": "Silver",
+        "totalSpend": 399,
+        "purchaseCount": 2,
+        "loyaltyPoints": 399,
+        "preferredCategory": "Cloud Hardware",
+        "activeCartValue": 0,
+        "cartItemsCount": 0,
+        "abandonedCartCount": 0,
+        "lastAbandonedCartTotal": 0,
+        "extensibleTraits": {
+          "vip_member_mail": "drifted.buyer@example.com",
+          "favorite_brand": "XLR8 Ultra",
+          "promo_badge": "EARLY_BIRD"
+        },
+        "lastPurchaseDate": "2026-12-08T18:15:59.963Z"
+      },
+      "consent": {
+        "gdprConsent": true,
+        "ccpaOptOut": false,
+        "marketingEmailConsent": true,
+        "thirdPartySharingConsent": false,
+        "sensitiveDataAllowed": false,
+        "lastUpdated": "2026-12-08T18:15:59.954Z",
+        "consentSource": "Web SDK"
+      },
+      "predictions": {
+        "churnRisk": 5,
+        "churnRiskBand": "Low",
+        "predictedLtv": 1200,
+        "upsellPropensity": 78,
+        "brandLoyaltyScore": 97,
+        "nextBestAction": "Deliver Post-Purchase VIP Thank You",
+        "nextBestOffer": "15% Accessory Bundle Credit",
+        "calculatedAt": "2026-12-08T18:15:59.963Z"
+      },
+      "events": [
+        {
+          "id": "evt_mxf0sq1o_t85",
+          "eventType": "Purchase",
+          "timestamp": "2026-12-08T18:15:59.963Z",
+          "channel": "Web SDK",
+          "schemaId": "xdm_experience_event",
+          "identifiers": {
+            "email": "drifted.buyer@example.com",
+            "cookieId": "",
+            "crmId": "",
+            "phone": "",
+            "deviceToken": ""
+          },
+          "payload": {
+            "vip_member_mail": "drifted.buyer@example.com",
+            "favorite_brand": "XLR8 Ultra",
+            "order_total": 100,
+            "extensible_traits": {
+              "favorite_brand": "XLR8 Ultra"
+            },
+            "eventType": "Purchase",
+            "datastreamId": "ds_drift_test",
+            "payload": {
+              "vip_member_mail": "drifted.buyer@example.com",
+              "favorite_brand": "XLR8 Ultra",
+              "order_total": 100,
+              "extensible_traits": {
+                "favorite_brand": "XLR8 Ultra"
+              }
+            },
+            "email": "drifted.buyer@example.com",
+            "channel": "Web SDK"
+          }
+        },
+        {
+          "id": "evt_mxf0sq1f_i4f",
+          "eventType": "Purchase",
+          "timestamp": "2026-12-08T18:15:59.954Z",
+          "channel": "Web SDK",
+          "schemaId": "xdm_experience_event",
+          "identifiers": {
+            "email": "drifted.buyer@example.com",
+            "cookieId": "",
+            "crmId": "",
+            "phone": "",
+            "deviceToken": ""
+          },
+          "payload": {
+            "vip_member_mail": "drifted.buyer@example.com",
+            "favorite_brand": "XLR8 Pro",
+            "promo_badge": "EARLY_BIRD",
+            "order_total": 299,
+            "extensible_traits": {
+              "vip_member_mail": "drifted.buyer@example.com",
+              "favorite_brand": "XLR8 Pro",
+              "promo_badge": "EARLY_BIRD"
+            },
+            "eventType": "Purchase",
+            "datastreamId": "ds_drift_test",
+            "payload": {
+              "vip_member_mail": "drifted.buyer@example.com",
+              "favorite_brand": "XLR8 Pro",
+              "promo_badge": "EARLY_BIRD",
+              "order_total": 299,
+              "extensible_traits": {
+                "vip_member_mail": "drifted.buyer@example.com",
+                "favorite_brand": "XLR8 Pro",
+                "promo_badge": "EARLY_BIRD"
+              }
+            },
+            "channel": "Web SDK",
+            "email": "drifted.buyer@example.com"
+          }
+        }
+      ],
+      "qualifyingAudienceIds": [],
+      "activeJourneys": []
+    }
+  ],
   "audiences": [],
   "destinations": [],
-  "dlq": [],
+  "dlq": [
+    {
+      "id": "dlq_mxf0sq0e_cpr4",
+      "receivedAt": "2026-12-08T18:15:59.918Z",
+      "channel": "Web SDK",
+      "schemaId": "xdm_experience_event",
+      "errorCode": "MISSING_PRIMARY_IDENTITY",
+      "errorMessage": "Payload has no identifiable namespace (missing email, cookie_id, crm_id, or phone). Rejected by strict identity gating.",
+      "rawPayload": {
+        "vip_member_mail": "drifted.buyer@example.com",
+        "favorite_brand": "XLR8 Pro",
+        "promo_badge": "EARLY_BIRD",
+        "order_total": 299,
+        "extensible_traits": {
+          "vip_member_mail": "drifted.buyer@example.com",
+          "favorite_brand": "XLR8 Pro",
+          "promo_badge": "EARLY_BIRD"
+        },
+        "eventType": "Purchase",
+        "datastreamId": "ds_drift_test",
+        "payload": {
+          "vip_member_mail": "drifted.buyer@example.com",
+          "favorite_brand": "XLR8 Pro",
+          "promo_badge": "EARLY_BIRD",
+          "order_total": 299,
+          "extensible_traits": {
+            "vip_member_mail": "drifted.buyer@example.com",
+            "favorite_brand": "XLR8 Pro",
+            "promo_badge": "EARLY_BIRD"
+          }
+        },
+        "channel": "Web SDK"
+      },
+      "retryCount": 1,
+      "status": "REPLAYED",
+      "replayedAt": "2026-12-08T18:15:59.957Z"
+    }
+  ],
   "syncLogs": [],
-  "streamEvents": [],
+  "streamEvents": [
+    {
+      "id": "stream_evt_mxf0sq1f_rwua",
+      "eventType": "Purchase",
+      "timestamp": "2026-12-08T18:15:59.954Z",
+      "channel": "Web SDK",
+      "schemaId": "xdm_experience_event",
+      "identifiers": {
+        "email": "drifted.buyer@example.com",
+        "cookieId": "",
+        "crmId": "",
+        "phone": "",
+        "deviceToken": ""
+      },
+      "payload": {
+        "vip_member_mail": "drifted.buyer@example.com",
+        "favorite_brand": "XLR8 Pro",
+        "promo_badge": "EARLY_BIRD",
+        "order_total": 299,
+        "extensible_traits": {
+          "vip_member_mail": "drifted.buyer@example.com",
+          "favorite_brand": "XLR8 Pro",
+          "promo_badge": "EARLY_BIRD"
+        },
+        "eventType": "Purchase",
+        "datastreamId": "ds_drift_test",
+        "payload": {
+          "vip_member_mail": "drifted.buyer@example.com",
+          "favorite_brand": "XLR8 Pro",
+          "promo_badge": "EARLY_BIRD",
+          "order_total": 299,
+          "extensible_traits": {
+            "vip_member_mail": "drifted.buyer@example.com",
+            "favorite_brand": "XLR8 Pro",
+            "promo_badge": "EARLY_BIRD"
+          }
+        },
+        "channel": "Web SDK",
+        "email": "drifted.buyer@example.com"
+      },
+      "stitchingLog": {
+        "matchedProfileId": "prof_mxf0sq1e_7grt",
+        "stitchingKey": "drifted.buyer@example.com",
+        "isMerged": false
+      }
+    },
+    {
+      "id": "stream_evt_mxf0sq1o_hlm3",
+      "eventType": "Purchase",
+      "timestamp": "2026-12-08T18:15:59.963Z",
+      "channel": "Web SDK",
+      "schemaId": "xdm_experience_event",
+      "identifiers": {
+        "email": "drifted.buyer@example.com",
+        "cookieId": "",
+        "crmId": "",
+        "phone": "",
+        "deviceToken": ""
+      },
+      "payload": {
+        "vip_member_mail": "drifted.buyer@example.com",
+        "favorite_brand": "XLR8 Ultra",
+        "order_total": 100,
+        "extensible_traits": {
+          "favorite_brand": "XLR8 Ultra"
+        },
+        "eventType": "Purchase",
+        "datastreamId": "ds_drift_test",
+        "payload": {
+          "vip_member_mail": "drifted.buyer@example.com",
+          "favorite_brand": "XLR8 Ultra",
+          "order_total": 100,
+          "extensible_traits": {
+            "favorite_brand": "XLR8 Ultra"
+          }
+        },
+        "email": "drifted.buyer@example.com",
+        "channel": "Web SDK"
+      },
+      "stitchingLog": {
+        "matchedProfileId": "prof_mxf0sq1e_7grt",
+        "stitchingKey": "drifted.buyer@example.com",
+        "isMerged": false
+      }
+    }
+  ],
   "isDemoSeeded": false,
-  "hasUserActivity": false
+  "hasUserActivity": true
 }

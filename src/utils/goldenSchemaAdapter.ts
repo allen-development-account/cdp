@@ -1,5 +1,12 @@
 import * as XLSX from 'xlsx';
 import { CDPEvent, Dataset, SchemaField } from '../types/cdp';
+import {
+  GOLDEN_SCHEMA_VERSION,
+  GoldenCustomerProfileV1,
+  GoldenEventAndPactOutcomeV1,
+  GoldenValidationError,
+  normalizeAndValidateGoldenRecord,
+} from '../schemas/goldenSchemaV1';
 
 export type GoldenFieldKey =
   | 'email'
@@ -286,7 +293,14 @@ export interface GoldenSourcePreset {
   id: string;
   title: string;
   subtitle: string;
-  formatLabel: 'JSON Stream' | 'Excel / CSV' | 'CSV / JSON' | 'Store API' | 'Carrier Archive' | 'Vendor Feed';
+  formatLabel:
+    | 'JSON Stream'
+    | 'Kafka Stream'
+    | 'Excel / CSV'
+    | 'CSV / JSON'
+    | 'Store API'
+    | 'Carrier Archive'
+    | 'Vendor Feed';
   channel: CDPEvent['channel'];
   ingestionType: Dataset['ingestionType'];
   fileFormat: Dataset['format'];
@@ -344,6 +358,19 @@ export const GOLDEN_SOURCE_PRESETS: GoldenSourcePreset[] = [
       null,
       2
     ),
+  },
+  {
+    id: 'apache_kafka',
+    title: 'Apache Kafka',
+    subtitle: 'Partitioned Kafka / Confluent topic stream with consumer offsets',
+    formatLabel: 'Kafka Stream',
+    channel: 'Kafka Ingestion',
+    ingestionType: 'Streaming',
+    fileFormat: 'JSON',
+    defaultDatasetName: 'Apache Kafka Stream (Golden Adapted)',
+    defaultDuleLabels: ['I1', 'I2', 'C2', 'R1'],
+    rawFormat: 'json',
+    samplePayload: '[]',
   },
   {
     id: 'offline_pos_excel',
@@ -486,8 +513,14 @@ export interface AdaptedGoldenRow {
   raw: Record<string, any>;
   status: 'valid' | 'quarantined';
   quarantineReason?: string;
+  validationErrors: GoldenValidationError[];
+  schemaVersion: string;
+  userKey: string;
+  consentVerified: boolean;
   identifiersFound: string[];
   normalizationNotes: string[];
+  goldenProfileV1: GoldenCustomerProfileV1;
+  goldenEventV1: GoldenEventAndPactOutcomeV1;
   goldenRecord: {
     identities: {
       email?: string;
@@ -517,6 +550,7 @@ export interface AdaptedGoldenRow {
       ccpaOptOut: boolean;
       marketingEmailConsent: boolean;
       thirdPartySharingConsent: boolean;
+      consentVerified: boolean;
     };
     extensibleTraits: Record<string, any>;
     ingestPayload: Record<string, any>;
@@ -682,7 +716,7 @@ const SEMANTIC_SYNONYMS: { target: GoldenFieldKey; patterns: RegExp[] }[] = [
   { target: 'loyaltyPoints', patterns: [/points/i, /miles/i, /rewards/i, /loyalty_earned/i] },
   {
     target: 'preferredCategory',
-    patterns: [/category/i, /dept/i, /department/i, /vertical/i, /route/i, /product_type/i, /sku/i],
+    patterns: [/category/i, /dept/i, /department/i, /vertical/i, /route/i, /product_type/i],
   },
   { target: 'eventType', patterns: [/event/i, /action/i, /activity/i] },
   { target: 'timestamp', patterns: [/timestamp/i, /created_at/i, /date/i, /occurred/i] },
@@ -692,17 +726,108 @@ const SEMANTIC_SYNONYMS: { target: GoldenFieldKey; patterns: RegExp[] }[] = [
   { target: 'gdprConsent', patterns: [/gdpr/i, /consent/i, /opt_?in/i] },
 ];
 
+const EXACT_COLUMN_PRIORITY: Record<string, GoldenFieldKey> = {
+  email: 'email',
+  user_email: 'email',
+  customer_email: 'email',
+  phone: 'phone',
+  crmid: 'crmId',
+  crm_id: 'crmId',
+  cookieid: 'cookieId',
+  cookie_id: 'cookieId',
+  anon_cookie_id: 'cookieId',
+  ecid: 'cookieId',
+  devicetoken: 'deviceToken',
+  device_token: 'deviceToken',
+  firstname: 'firstName',
+  first_name: 'firstName',
+  lastname: 'lastName',
+  last_name: 'lastName',
+  fullname: 'fullName',
+  full_name: 'fullName',
+  city: 'city',
+  geo_city: 'city',
+  country: 'country',
+  country_code: 'country',
+  customertier: 'customerTier',
+  customer_tier: 'customerTier',
+  totalspend: 'totalSpend',
+  total_spend: 'totalSpend',
+  order_total: 'totalSpend',
+  purchasecount: 'purchaseCount',
+  purchase_count: 'purchaseCount',
+  loyaltypoints: 'loyaltyPoints',
+  loyalty_points: 'loyaltyPoints',
+  category: 'preferredCategory',
+  preferredcategory: 'preferredCategory',
+  preferred_category: 'preferredCategory',
+  eventtype: 'eventType',
+  event_type: 'eventType',
+  event_name: 'eventType',
+  timestamp: 'timestamp',
+  gdprconsent: 'gdprConsent',
+  gdpr_consent: 'gdprConsent',
+  gdpr_opt_in: 'gdprConsent',
+  ccpaoptout: 'ccpaOptOut',
+  ccpa_opt_out: 'ccpaOptOut',
+  marketingemailconsent: 'marketingEmailConsent',
+  thirdpartysharingconsent: 'thirdPartySharingConsent',
+};
+
 export function autoMapColumnsToGolden(
   columns: string[],
-  rows: Record<string, any>[]
+  rows: Record<string, any>[],
+  savedContractRules?: Array<{ sourceColumn: string; targetField: string; transform: string }>
 ): ColumnMappingRule[] {
   const firstRow = rows[0] || {};
   const usedTargets = new Set<GoldenFieldKey>();
+  const savedMap = new Map<string, { targetField: GoldenFieldKey; transform: NormalizationTransform }>();
 
+  if (Array.isArray(savedContractRules)) {
+    savedContractRules.forEach((r) => {
+      if (r.sourceColumn && r.targetField) {
+        savedMap.set(r.sourceColumn.toLowerCase(), {
+          targetField: r.targetField as GoldenFieldKey,
+          transform: (r.transform || 'direct_string') as NormalizationTransform,
+        });
+      }
+    });
+  }
+
+  // Pass 1: Resolve saved contract overrides and exact canonical field names first
+  const preliminaryTargets = new Map<string, { target: GoldenFieldKey; transform?: NormalizationTransform }>();
+  columns.forEach((col) => {
+    const saved = savedMap.get(col.toLowerCase());
+    if (saved) {
+      preliminaryTargets.set(col, { target: saved.targetField, transform: saved.transform });
+      if (saved.targetField !== '__custom_trait__' && saved.targetField !== '__ignore__') {
+        usedTargets.add(saved.targetField);
+      }
+      return;
+    }
+
+    const exact = EXACT_COLUMN_PRIORITY[col.toLowerCase()];
+    if (exact && !usedTargets.has(exact)) {
+      preliminaryTargets.set(col, { target: exact });
+      usedTargets.add(exact);
+    }
+  });
+
+  // Pass 2: Semantic synonym fallback for remaining columns
   return columns.map((col) => {
     const sampleVal = firstRow[col] !== undefined && firstRow[col] !== null ? String(firstRow[col]) : '';
-    let matchedTarget: GoldenFieldKey = '__custom_trait__';
+    const preset = preliminaryTargets.get(col);
+    if (preset) {
+      const contractDef = GOLDEN_SCHEMA_CONTRACT.find((c) => c.key === preset.target);
+      return {
+        sourceColumn: col,
+        sampleValue: sampleVal,
+        targetField: preset.target,
+        transform: preset.transform || contractDef?.defaultTransform || 'direct_string',
+      };
+    }
 
+    let matchedTarget: GoldenFieldKey = '__custom_trait__';
     for (const entry of SEMANTIC_SYNONYMS) {
       if (entry.patterns.some((rx) => rx.test(col))) {
         if (!usedTargets.has(entry.target)) {
@@ -890,22 +1015,12 @@ export function adaptRowsToGoldenSchema(
       lastName = lastName || parts.slice(1).join(' ');
     }
 
-    const eventType = normalizeEventType(rawEvent, totalSpend);
-    if (rawEvent && eventType !== rawEvent) {
-      notes.push(`Standardized event "${rawEvent}" -> ${eventType}`);
-    }
-
-    const identifiersFound: string[] = [];
-    if (email) identifiersFound.push(`email:${email}`);
-    if (phone) identifiersFound.push(`phone:${phone}`);
-    if (crmId) identifiersFound.push(`crmId:${crmId}`);
-    if (cookieId) identifiersFound.push(`cookieId:${cookieId}`);
-    if (deviceToken) identifiersFound.push(`device:${deviceToken}`);
-
-    const isValid = identifiersFound.length > 0;
-    const resolvedTier = customerTier || (totalSpend >= 2000 ? 'Platinum' : totalSpend >= 750 ? 'Gold' : 'Bronze');
-
-    const ingestPayload: Record<string, any> = {
+    const mappedCandidate: Record<string, any> = {
+      schema_version: raw.schema_version || raw.schemaVersion || GOLDEN_SCHEMA_VERSION,
+      event_id: raw.event_id || raw.eventId,
+      pact_id: raw.pact_id || raw.pactId || raw.campaign_id,
+      user_key: raw.user_key || raw.userKey,
+      verified: raw.verified ?? raw.is_verified,
       email,
       phone,
       crmId,
@@ -916,49 +1031,90 @@ export function adaptRowsToGoldenSchema(
       lastName,
       city,
       country,
-      customerTier: resolvedTier,
+      customerTier,
       totalSpend,
       purchaseCount,
       loyaltyPoints,
       preferredCategory,
-      eventType,
-      timestamp,
+      eventType: rawEvent,
+      timestamp: raw.timestamp !== undefined || mappings.some((m) => m.targetField === 'timestamp' && raw[m.sourceColumn])
+        ? timestamp
+        : undefined,
       gdpr_consent: gdprConsent,
       ccpa_opt_out: ccpaOptOut,
-      marketing_email_opt_in: marketingEmailConsent,
-      third_party_ad_sharing: thirdPartySharingConsent,
+      marketing_email_consent: marketingEmailConsent,
+      third_party_sharing_consent: thirdPartySharingConsent,
       golden_source: sourceName,
       extensible_traits: extensibleTraits,
+    };
+
+    const validated = normalizeAndValidateGoldenRecord(mappedCandidate, {
+      channel: sourceName,
+      defaultConsentSource: sourceName,
+    });
+
+    const combinedNotes = Array.from(new Set([...notes, ...validated.normalizationNotes]));
+    const resolvedTier = validated.profile.attributes.customer_tier;
+    const resolvedSpend = validated.profile.attributes.total_spend;
+    const resolvedEventType = (validated.event.event_type || 'FormSubmit') as CDPEvent['eventType'];
+    const resolvedTimestamp = validated.event.timestamp;
+
+    const ingestPayload: Record<string, any> = {
+      ...validated.normalizedFlat,
+      golden_source: sourceName,
+      extensible_traits: {
+        ...validated.profile.extensions,
+        ...extensibleTraits,
+        golden_schema_version: GOLDEN_SCHEMA_VERSION,
+        user_key: validated.userKey,
+      },
     };
 
     return {
       rowIndex: idx + 1,
       raw,
-      status: isValid ? 'valid' : 'quarantined',
-      quarantineReason: isValid
-        ? undefined
-        : 'Missing required Identity Key (email, phone, crmId, or cookieId).',
-      identifiersFound,
-      normalizationNotes: notes,
+      status: validated.valid ? 'valid' : 'quarantined',
+      quarantineReason: validated.quarantineReason,
+      validationErrors: validated.validationErrors,
+      schemaVersion: validated.schemaVersion,
+      userKey: validated.userKey,
+      consentVerified: validated.profile.consent.consent_verified,
+      identifiersFound: validated.identifiersFound,
+      normalizationNotes: combinedNotes,
+      goldenProfileV1: validated.profile,
+      goldenEventV1: validated.event,
       goldenRecord: {
-        identities: { email, phone, crmId, cookieId, deviceToken },
-        person: { fullName, firstName, lastName, city, country },
+        identities: {
+          email: validated.profile.identifiers.email,
+          phone: validated.profile.identifiers.phone,
+          crmId: validated.profile.identifiers.crm_id,
+          cookieId: validated.profile.identifiers.cookie_id,
+          deviceToken: validated.profile.identifiers.device_token,
+        },
+        person: {
+          fullName: validated.profile.attributes.full_name,
+          firstName: validated.profile.attributes.first_name,
+          lastName: validated.profile.attributes.last_name,
+          city: validated.profile.attributes.city,
+          country: validated.profile.attributes.country,
+        },
         commerce: {
-          eventType,
+          eventType: resolvedEventType,
           customerTier: resolvedTier,
-          totalSpend,
-          purchaseCount,
-          loyaltyPoints,
-          preferredCategory,
-          timestamp,
+          totalSpend: resolvedSpend,
+          purchaseCount: validated.profile.attributes.purchase_count,
+          loyaltyPoints: validated.profile.attributes.loyalty_points,
+          preferredCategory: validated.profile.attributes.preferred_category,
+          timestamp: resolvedTimestamp,
         },
         consent: {
-          gdprConsent,
-          ccpaOptOut,
-          marketingEmailConsent,
-          thirdPartySharingConsent,
+          gdprConsent: validated.profile.consent.gdpr_consent,
+          ccpaOptOut: validated.profile.consent.ccpa_opt_out,
+          marketingEmailConsent: validated.profile.consent.marketing_email_consent,
+          thirdPartySharingConsent: validated.profile.consent.third_party_sharing_consent,
+          consentVerified: validated.profile.consent.consent_verified,
         },
-        extensibleTraits,
+        extensibleTraits: validated.profile.extensions,
         ingestPayload,
       },
     };

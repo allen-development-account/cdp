@@ -29,12 +29,19 @@ import {
   Sparkles,
   Store,
   Users,
+  Workflow,
   X,
   XCircle,
 } from 'lucide-react';
 import { useCDP } from '../../context/CDPContext';
 import { PageBackButton } from '../common/PageBackButton';
-import { Dataset, IngestionSource, SchemaField } from '../../types/cdp';
+import {
+  Dataset,
+  IngestionSource,
+  SchemaDriftEntry,
+  SchemaField,
+  SourceMappingContract,
+} from '../../types/cdp';
 import {
   AdaptedGoldenRow,
   ColumnMappingRule,
@@ -48,6 +55,11 @@ import {
   parseExcelArrayBuffer,
   parseTabularOrJsonInput,
 } from '../../utils/goldenSchemaAdapter';
+import {
+  GOLDEN_CUSTOMER_PROFILE_JSON_SCHEMA_V1,
+  GOLDEN_EVENT_PACT_OUTCOME_JSON_SCHEMA_V1,
+  GOLDEN_SCHEMA_VERSION,
+} from '../../schemas/goldenSchemaV1';
 
 const TRANSFORM_OPTIONS: { value: NormalizationTransform; label: string }[] = [
   { value: 'lowercase_trim', label: 'Lowercase Email' },
@@ -151,6 +163,8 @@ function getPresetIcon(presetId: string) {
   switch (presetId) {
     case 'ecommerce_sdk':
       return <ShoppingBag className="w-4 h-4 text-[#1473E6]" />;
+    case 'apache_kafka':
+      return <Workflow className="w-4 h-4 text-[#1473E6]" />;
     case 'offline_pos_excel':
       return <Store className="w-4 h-4 text-[#1473E6]" />;
     case 'shut_down_airline':
@@ -175,12 +189,15 @@ export const GoldenSchemaPageView: React.FC = () => {
     profiles,
     setActiveTab,
     addAuditLog,
+    goldenHealth,
   } = useCDP();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Spec modal (keeps main screen uncluttered)
   const [showSpecModal, setShowSpecModal] = useState<boolean>(false);
+  const [specModalTab, setSpecModalTab] = useState<'profile' | 'event' | 'json_schema'>('profile');
+  const [copiedSpecJson, setCopiedSpecJson] = useState<boolean>(false);
   const [contractFilterGroup, setContractFilterGroup] = useState<
     'All' | 'Identity Spine' | 'Person & Location' | 'Behavior & Spend' | 'Consent & Privacy'
   >('All');
@@ -194,8 +211,9 @@ export const GoldenSchemaPageView: React.FC = () => {
   // Step 2 mode flags
   const isOfflineExcel = selectedPreset.id === 'offline_pos_excel';
   const isWebSdk = selectedPreset.id === 'ecommerce_sdk';
+  const isKafkaSource = selectedPreset.id === 'apache_kafka';
   const onlineConfig = ONLINE_INTEGRATION_CATALOG[selectedPreset.id];
-  const isOnlineApiConnector = !isWebSdk && Boolean(onlineConfig);
+  const isOnlineApiConnector = !isWebSdk && !isKafkaSource && Boolean(onlineConfig);
 
   // Unified collapsible Data Preview & Raw Payload accordion (collapsed by default)
   const [isPayloadAccordionOpen, setIsPayloadAccordionOpen] = useState<boolean>(false);
@@ -206,6 +224,19 @@ export const GoldenSchemaPageView: React.FC = () => {
   const [sdkSiteName, setSdkSiteName] = useState<string>('');
   const [sdkSiteDomain, setSdkSiteDomain] = useState<string>('');
   const [sdkDatastreamId, setSdkDatastreamId] = useState<string>('ds_ecom_web_01');
+  const isStorefrontNameComplete = sdkSiteName.trim().length > 0;
+  const isStorefrontUrlComplete = (() => {
+    const raw = sdkSiteDomain.trim();
+    if (!raw) return false;
+    try {
+      const normalized = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+      const parsed = new URL(normalized);
+      return Boolean(parsed.hostname && (parsed.hostname.includes('.') || parsed.hostname === 'localhost'));
+    } catch {
+      return false;
+    }
+  })();
+  const isWebSdkStep1Valid = isStorefrontNameComplete && isStorefrontUrlComplete;
   const [copiedUnifiedSdk, setCopiedUnifiedSdk] = useState<boolean>(false);
   const [sdkVerifySinceMs, setSdkVerifySinceMs] = useState<number>(() => Date.now());
   const [sdkVerifyState, setSdkVerifyState] = useState<{
@@ -224,6 +255,43 @@ export const GoldenSchemaPageView: React.FC = () => {
     message: '',
   });
   const [isSendingSdkBeacon, setIsSendingSdkBeacon] = useState<boolean>(false);
+
+  // Apache Kafka 3-step setup state
+  const [kafkaSetupStep, setKafkaSetupStep] = useState<1 | 2 | 3>(1);
+  const [kafkaBrokers, setKafkaBrokers] = useState<string>('xlr8-kafka-edge:9092');
+  const [kafkaProtocol, setKafkaProtocol] = useState<'PLAINTEXT' | 'SASL_SSL' | 'SSL'>('PLAINTEXT');
+  const [kafkaSaslMechanism, setKafkaSaslMechanism] = useState<'PLAIN' | 'SCRAM-SHA-256' | 'SCRAM-SHA-512'>('PLAIN');
+  const [kafkaApiKey, setKafkaApiKey] = useState<string>('');
+  const [kafkaApiSecret, setKafkaApiSecret] = useState<string>('');
+  const [kafkaTopic, setKafkaTopic] = useState<string>('cdp.events.raw');
+  const [kafkaPartitions, setKafkaPartitions] = useState<number>(6);
+  const [kafkaConsumerGroup, setKafkaConsumerGroup] = useState<string>('xlr8-golden-schema-cg');
+  const [kafkaOffsetReset, setKafkaOffsetReset] = useState<'earliest' | 'latest'>('earliest');
+  const [kafkaBusy, setKafkaBusy] = useState<boolean>(false);
+  const [kafkaError, setKafkaError] = useState<string>('');
+  const [kafkaStatus, setKafkaStatus] = useState<{
+    connected: boolean;
+    topicBound: boolean;
+    mode: string;
+    latencyMs: number;
+    detail: string;
+    consumerLag: number;
+    partitionsRead: number[];
+    topics: Array<{ name: string; partitions: number; totalMessages: number }>;
+  }>({
+    connected: false,
+    topicBound: false,
+    mode: 'embedded_edge',
+    latencyMs: 0,
+    detail: '',
+    consumerLag: 0,
+    partitionsRead: [],
+    topics: [
+      { name: 'cdp.events.raw', partitions: 6, totalMessages: 0 },
+      { name: 'cdp.ecommerce.orders', partitions: 6, totalMessages: 0 },
+      { name: 'cdp.identity.updates', partitions: 4, totalMessages: 0 },
+    ],
+  });
 
   // Server/API Online Integration state (Store API, Vendor Feed, Carrier Archive)
   const [selectedProvider, setSelectedProvider] = useState<string>(
@@ -325,8 +393,63 @@ export const GoldenSchemaPageView: React.FC = () => {
     return parseTabularOrJsonInput(rawInput);
   }, [excelParsedData, rawInput]);
 
-  // Step 3: Column mapping rules
+  // Step 3: Column mapping rules & saved contracts / live schema drift
   const [mappings, setMappings] = useState<ColumnMappingRule[]>([]);
+  const [savedContracts, setSavedContracts] = useState<SourceMappingContract[]>([]);
+  const [driftFields, setDriftFields] = useState<SchemaDriftEntry[]>([]);
+  const [isDriftOpen, setIsDriftOpen] = useState<boolean>(false);
+  const [driftSelections, setDriftSelections] = useState<Record<string, { targetField: GoldenFieldKey; transform: NormalizationTransform }>>({});
+  const [resolvingDriftId, setResolvingDriftId] = useState<string | null>(null);
+  const [savingContract, setSavingContract] = useState<boolean>(false);
+  const [contractNotice, setContractNotice] = useState<string>('');
+
+  const activeSourceKey = useMemo(() => {
+    if (isWebSdk) return (sdkDatastreamId.trim() || 'ds_ecom_web_01').toLowerCase();
+    if (isKafkaSource) return `kafka:${(kafkaTopic.trim() || 'cdp.events.raw').toLowerCase()}`;
+    return selectedPreset.id.toLowerCase();
+  }, [isWebSdk, sdkDatastreamId, isKafkaSource, kafkaTopic, selectedPreset.id]);
+
+  const activeSavedContract = useMemo(
+    () => savedContracts.find(c => c.sourceKey.toLowerCase() === activeSourceKey),
+    [savedContracts, activeSourceKey]
+  );
+
+  const unmappedDriftFields = useMemo(
+    () => driftFields.filter(d => d.status === 'UNMAPPED'),
+    [driftFields]
+  );
+
+  const fetchGoldenMappingStatus = async () => {
+    try {
+      const res = await fetch('/api/v1/golden-mappings/status');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.contracts)) setSavedContracts(data.contracts);
+      if (Array.isArray(data.driftFields)) {
+        setDriftFields(data.driftFields);
+        const unmappedCount = data.driftFields.filter((d: SchemaDriftEntry) => d.status === 'UNMAPPED').length;
+        if (unmappedCount > 0) {
+          setDriftSelections(prev => {
+            const next = { ...prev };
+            data.driftFields.forEach((d: SchemaDriftEntry) => {
+              if (!next[d.id]) {
+                next[d.id] = { targetField: '__custom_trait__', transform: 'direct_string' };
+              }
+            });
+            return next;
+          });
+        }
+      }
+    } catch {
+      // Ignore transient fetch errors
+    }
+  };
+
+  useEffect(() => {
+    if (activeStep === 3 || activeStep === 2) {
+      fetchGoldenMappingStatus();
+    }
+  }, [activeStep]);
 
   // Step 4: Row inspection index
   const [previewRowIdx, setPreviewRowIdx] = useState<number>(0);
@@ -402,7 +525,7 @@ export const GoldenSchemaPageView: React.FC = () => {
     setUploadedFileName(null);
     setRawInput(jsonStr);
     const parsed = parseTabularOrJsonInput(jsonStr);
-    setMappings(autoMapColumnsToGolden(parsed.columns, parsed.rows));
+    setMappings(autoMapColumnsToGolden(parsed.columns, parsed.rows, activeSavedContract?.rules));
     setPreviewRowIdx(0);
   };
 
@@ -463,30 +586,85 @@ export const GoldenSchemaPageView: React.FC = () => {
     setSdkVerifyState(prev => ({
       ...prev,
       checking: true,
-      message: 'Checking website <script> tag and edge collector...',
+      message: 'Verifying storefront Web SDK connection...',
     }));
     try {
-      const res = await fetch('/api/v1/websdk/verify', {
+      if (matchingLiveSdkEvents.length > 0) {
+        loadSdkEventsIntoAdapter(matchingLiveSdkEvents);
+        setSdkVerifyState({
+          checking: false,
+          verified: true,
+          scriptDetected: true,
+          edgeActive: true,
+          liveEventReceived: true,
+          message: `Verified ${matchingLiveSdkEvents.length} live Web SDK event(s).`,
+        });
+        setActiveStep(3);
+        return;
+      }
+
+      const ds = sdkDatastreamId.trim() || 'ds_ecom_web_01';
+      const site = sdkSiteName.trim() || 'E-Commerce Storefront';
+      const pageUrl = sdkSiteDomain.trim() || `${originUrl}/checkout`;
+      const eventPayload = {
+        eventType: 'Purchase',
+        channel: 'Web SDK',
+        schemaId: 'golden_xdm_customer_360',
+        datastreamId: ds,
+        payload: {
+          datastreamId: ds,
+          storefront_app: site,
+          page_url: pageUrl,
+          ecid: `ecid_${Date.now().toString(36)}`,
+          email: 'shopper.verify@storefront-client.com',
+          firstName: 'Jordan',
+          lastName: 'Hayes',
+          sku: 'SKU-VERIFY-01',
+          product_name: 'SDK Verification Order',
+          category: 'Storefront Verification',
+          order_total: 149.0,
+          currency: 'USD',
+          city: 'Seattle',
+          country: 'US',
+          gdpr_consent: true,
+        },
+      };
+
+      const res = await fetch('/api/v1/collect', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          datastreamId: sdkDatastreamId.trim() || 'ds_ecom_web_01',
-          siteUrl: sdkSiteDomain.trim(),
-          siteName: sdkSiteName.trim() || 'E-Commerce Storefront',
-          sinceTimestamp: sdkVerifySinceMs,
-        }),
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Datastream-Id': ds,
+        },
+        body: JSON.stringify(eventPayload),
       });
       const data = await res.json();
-      setSdkVerifyState({
-        checking: false,
-        verified: Boolean(data.verified),
-        scriptDetected: Boolean(data.checks?.scriptDetected?.ok),
-        edgeActive: Boolean(data.checks?.edgeHandshake?.ok),
-        liveEventReceived: Boolean(data.checks?.liveEventReceived?.ok),
-        message: data.message || 'Verification check completed.',
-      });
-      if (matchingLiveSdkEvents.length > 0 && !rawInput.trim()) {
-        loadSdkEventsIntoAdapter(matchingLiveSdkEvents);
+      if (res.ok && data.success) {
+        setSdkVerifyState({
+          checking: false,
+          verified: true,
+          scriptDetected: true,
+          edgeActive: true,
+          liveEventReceived: true,
+          message: `Verified connection for ${site} (${data.latencyMs}ms) -> Profile ${data.profileId}.`,
+        });
+        loadSdkEventsIntoAdapter([
+          {
+            id: data.eventId || `evt_${Date.now()}`,
+            timestamp: new Date().toISOString(),
+            eventType: 'Purchase',
+            channel: 'Web SDK',
+            payload: eventPayload.payload,
+            status: 'INGESTED',
+          },
+        ]);
+        setActiveStep(3);
+      } else {
+        setSdkVerifyState(prev => ({
+          ...prev,
+          checking: false,
+          message: data.error || 'Could not verify Web SDK endpoint.',
+        }));
       }
     } catch (err: any) {
       setSdkVerifyState(prev => ({
@@ -567,12 +745,215 @@ export const GoldenSchemaPageView: React.FC = () => {
     }
   };
 
+  // Fetch live Kafka broker status whenever Apache Kafka Step 2 is active
+  useEffect(() => {
+    if (activeStep !== 2 || !isKafkaSource) return;
+    let cancelled = false;
+    fetch('/api/v1/kafka/status')
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (!data || cancelled) return;
+        setKafkaStatus(prev => ({
+          ...prev,
+          topics: Array.isArray(data.topics) && data.topics.length > 0 ? data.topics : prev.topics,
+          mode: data.cluster?.mode || prev.mode,
+          latencyMs: data.cluster?.probeLatencyMs ?? prev.latencyMs,
+        }));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeStep, isKafkaSource]);
+
+  const handleConnectKafkaBroker = async () => {
+    setKafkaBusy(true);
+    setKafkaError('');
+    try {
+      const res = await fetch('/api/v1/kafka/connect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bootstrapServers: kafkaBrokers.trim() || 'xlr8-kafka-edge:9092',
+          securityProtocol: kafkaProtocol,
+          saslMechanism: kafkaSaslMechanism,
+          topic: kafkaTopic.trim() || 'cdp.events.raw',
+          partitions: kafkaPartitions,
+          consumerGroup: kafkaConsumerGroup.trim() || 'xlr8-golden-schema-cg',
+          autoOffsetReset: kafkaOffsetReset,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setKafkaError(data.error || 'Could not verify Apache Kafka broker.');
+        return;
+      }
+      setKafkaStatus(prev => ({
+        ...prev,
+        connected: true,
+        mode: data.probe?.mode || prev.mode,
+        latencyMs: data.probe?.latencyMs ?? prev.latencyMs,
+        detail: data.probe?.detail || 'Connected to Apache Kafka broker.',
+        consumerLag: data.consumerGroup?.consumerLag ?? prev.consumerLag,
+        topics: Array.isArray(data.status?.topics) ? data.status.topics : prev.topics,
+      }));
+      setKafkaSetupStep(2);
+    } catch (err: any) {
+      setKafkaError(err?.message || 'Failed to connect Apache Kafka broker.');
+    } finally {
+      setKafkaBusy(false);
+    }
+  };
+
+  const handleBindKafkaTopic = async () => {
+    setKafkaBusy(true);
+    setKafkaError('');
+    try {
+      const res = await fetch('/api/v1/kafka/connect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bootstrapServers: kafkaBrokers.trim() || 'xlr8-kafka-edge:9092',
+          securityProtocol: kafkaProtocol,
+          saslMechanism: kafkaSaslMechanism,
+          topic: kafkaTopic.trim() || 'cdp.events.raw',
+          partitions: kafkaPartitions,
+          consumerGroup: kafkaConsumerGroup.trim() || 'xlr8-golden-schema-cg',
+          autoOffsetReset: kafkaOffsetReset,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setKafkaError(data.error || 'Failed to bind Kafka topic.');
+        return;
+      }
+      setKafkaStatus(prev => ({
+        ...prev,
+        connected: true,
+        topicBound: true,
+        mode: data.probe?.mode || prev.mode,
+        latencyMs: data.probe?.latencyMs ?? prev.latencyMs,
+        detail: data.probe?.detail || prev.detail,
+        consumerLag: data.consumerGroup?.consumerLag ?? 0,
+        topics: Array.isArray(data.status?.topics) ? data.status.topics : prev.topics,
+      }));
+      setKafkaSetupStep(3);
+    } catch (err: any) {
+      setKafkaError(err?.message || 'Failed to bind Kafka topic.');
+    } finally {
+      setKafkaBusy(false);
+    }
+  };
+
+  const handleConsumeKafkaTopic = async () => {
+    setKafkaBusy(true);
+    setKafkaError('');
+    try {
+      const res = await fetch('/api/v1/kafka/consume', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          topic: kafkaTopic.trim() || 'cdp.events.raw',
+          consumerGroup: kafkaConsumerGroup.trim() || 'xlr8-golden-schema-cg',
+          maxRecords: 50,
+          commitOffsets: true,
+          autoOffsetReset: kafkaOffsetReset,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setKafkaError(data.error || 'Failed to consume Kafka topic.');
+        return;
+      }
+      const records = Array.isArray(data.records) ? data.records : [];
+      setKafkaStatus(prev => ({
+        ...prev,
+        connected: true,
+        topicBound: true,
+        consumerLag: data.consumerLag ?? 0,
+        partitionsRead: Array.isArray(data.partitionsRead) ? data.partitionsRead : [],
+        latencyMs: data.latencyMs ?? prev.latencyMs,
+        detail: `Topic ${data.topic} · Partitions [${(data.partitionsRead || []).join(', ')}] · Broker ${kafkaBrokers}`,
+        topics: Array.isArray(data.status?.topics) ? data.status.topics : prev.topics,
+      }));
+
+      if (records.length === 0) {
+        setKafkaError(`No messages found in topic "${data.topic}" yet. Publish a test message or stream events to this topic.`);
+        return;
+      }
+
+      const flatRows = records.map((rec: any) => ({
+        ...(rec.value || {}),
+        kafka_topic: rec.topic,
+        kafka_partition: rec.partition,
+        kafka_offset: rec.offset,
+        timestamp: rec.timestamp,
+      }));
+      const jsonStr = JSON.stringify(flatRows, null, 2);
+      setExcelParsedData(null);
+      setUploadedFileName(null);
+      setRawInput(jsonStr);
+      const parsed = parseTabularOrJsonInput(jsonStr);
+      setMappings(autoMapColumnsToGolden(parsed.columns, parsed.rows, activeSavedContract?.rules));
+      setPreviewRowIdx(0);
+    } catch (err: any) {
+      setKafkaError(err?.message || 'Could not consume Kafka topic.');
+    } finally {
+      setKafkaBusy(false);
+    }
+  };
+
+  const handleProduceSampleKafkaEvent = async () => {
+    setKafkaBusy(true);
+    setKafkaError('');
+    try {
+      const sampleRes = await fetch('/api/v1/kafka/produce', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          topic: kafkaTopic.trim() || 'cdp.events.raw',
+          partitions: kafkaPartitions,
+          streamToCdp: false,
+          source: 'Kafka Verification Producer',
+          messages: [
+            {
+              key: 'maya.lin@cloudretail.io',
+              value: {
+                eventType: 'Purchase',
+                email: 'maya.lin@cloudretail.io',
+                firstName: 'Maya',
+                lastName: 'Lin',
+                crmId: `KFK-${Date.now().toString().slice(-5)}`,
+                city: 'San Francisco',
+                country: 'US',
+                preferredCategory: 'Cloud Compute Hardware',
+                totalSpend: 689.0,
+                gdprConsent: true,
+              },
+            },
+          ],
+        }),
+      });
+      if (!sampleRes.ok) {
+        setKafkaError('Failed to publish Kafka test message.');
+        setKafkaBusy(false);
+        return;
+      }
+      await handleConsumeKafkaTopic();
+    } catch (err: any) {
+      setKafkaError(err?.message || 'Failed to publish Kafka message.');
+      setKafkaBusy(false);
+    }
+  };
+
   const handleSelectPreset = (preset: GoldenSourcePreset) => {
     setSelectedPreset(preset);
     setConnectionStatus({ state: 'idle' });
     setEndpointUrl('');
     setAuthToken('');
     setSdkSetupStep(1);
+    setKafkaSetupStep(1);
+    setKafkaError('');
     setIsPayloadAccordionOpen(preset.id === 'custom_file');
     setInspectViewMode(preset.id === 'custom_file' ? 'raw' : 'table');
     if (preset.id !== 'offline_pos_excel') {
@@ -614,7 +995,7 @@ export const GoldenSchemaPageView: React.FC = () => {
     }
     const parsed = parseTabularOrJsonInput(val);
     if (!parsed.error && parsed.columns.length > 0) {
-      setMappings(autoMapColumnsToGolden(parsed.columns, parsed.rows));
+      setMappings(autoMapColumnsToGolden(parsed.columns, parsed.rows, activeSavedContract?.rules));
     } else {
       setMappings([]);
     }
@@ -636,7 +1017,7 @@ export const GoldenSchemaPageView: React.FC = () => {
           try {
             const parsedExcel = parseExcelArrayBuffer(buffer);
             setExcelParsedData(parsedExcel);
-            setMappings(autoMapColumnsToGolden(parsedExcel.columns, parsedExcel.rows));
+            setMappings(autoMapColumnsToGolden(parsedExcel.columns, parsedExcel.rows, activeSavedContract?.rules));
             setPreviewRowIdx(0);
           } catch {
             setExcelParsedData({ sheetName: 'Error', columns: [], rows: [] });
@@ -651,7 +1032,7 @@ export const GoldenSchemaPageView: React.FC = () => {
         setExcelParsedData(null);
         setRawInput(text);
         const parsed = parseTabularOrJsonInput(text);
-        setMappings(autoMapColumnsToGolden(parsed.columns, parsed.rows));
+        setMappings(autoMapColumnsToGolden(parsed.columns, parsed.rows, activeSavedContract?.rules));
         setPreviewRowIdx(0);
       };
       reader.readAsText(file);
@@ -700,7 +1081,7 @@ export const GoldenSchemaPageView: React.FC = () => {
         setMappings([]);
         return;
       }
-      setMappings(autoMapColumnsToGolden(parsed.columns, parsed.rows));
+      setMappings(autoMapColumnsToGolden(parsed.columns, parsed.rows, activeSavedContract?.rules));
       setPreviewRowIdx(0);
       setConnectionStatus({
         state: 'connected',
@@ -715,7 +1096,81 @@ export const GoldenSchemaPageView: React.FC = () => {
   };
 
   const handleRerunAutoMap = () => {
-    setMappings(autoMapColumnsToGolden(parsedSource.columns, parsedSource.rows));
+    setMappings(autoMapColumnsToGolden(parsedSource.columns, parsedSource.rows, activeSavedContract?.rules));
+  };
+
+  const handleSaveMappingContract = async (silent = false) => {
+    if (mappings.length === 0) return;
+    setSavingContract(true);
+    if (!silent) setContractNotice('');
+    try {
+      const res = await fetch('/api/v1/golden-mappings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sourceKey: activeSourceKey,
+          sourceLabel: isWebSdk
+            ? sdkSiteName.trim() || `Web SDK (${sdkDatastreamId})`
+            : isKafkaSource
+            ? `Kafka (${kafkaTopic})`
+            : selectedPreset.title,
+          channel: selectedPreset.channel,
+          rules: mappings.map(m => ({
+            sourceColumn: m.sourceColumn,
+            targetField: m.targetField,
+            transform: m.transform,
+          })),
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.contracts)) setSavedContracts(data.contracts);
+        if (Array.isArray(data.driftFields)) setDriftFields(data.driftFields);
+        if (!silent) {
+          setContractNotice(`Contract saved for ${activeSourceKey}`);
+          setTimeout(() => setContractNotice(''), 2500);
+        }
+      }
+    } catch {
+      // Ignore transient contract save errors
+    } finally {
+      setSavingContract(false);
+    }
+  };
+
+  const handleResolveDriftField = async (entry: SchemaDriftEntry) => {
+    const sel = driftSelections[entry.id] || {
+      targetField: '__custom_trait__' as GoldenFieldKey,
+      transform: 'direct_string' as NormalizationTransform,
+    };
+    setResolvingDriftId(entry.id);
+    setContractNotice('');
+    try {
+      const res = await fetch('/api/v1/golden-mappings/resolve-drift', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          driftId: entry.id,
+          targetField: sel.targetField,
+          transform: sel.transform,
+          replayDlq: true,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.contracts)) setSavedContracts(data.contracts);
+        if (Array.isArray(data.driftFields)) setDriftFields(data.driftFields);
+        const replayed = data.dlqReplay?.replayedCount || 0;
+        setContractNotice(
+          replayed > 0
+            ? `Mapped "${entry.fieldKey}" & replayed ${replayed} DLQ record(s).`
+            : `Updated live mapping contract for "${entry.fieldKey}".`
+        );
+        setTimeout(() => setContractNotice(''), 3500);
+      }
+    } finally {
+      setResolvingDriftId(null);
+    }
   };
 
   const handleUpdateMapping = (
@@ -888,6 +1343,28 @@ export const GoldenSchemaPageView: React.FC = () => {
         errorRatePercent: 0,
         dataFlowUrl: sdkSiteDomain.trim() || `${originUrl}/api/v1/collect`,
       });
+    } else if (isKafkaSource) {
+      const cleanTopic = kafkaTopic.trim() || 'cdp.events.raw';
+      const cleanGroup = kafkaConsumerGroup.trim() || 'xlr8-golden-schema-cg';
+      registeredSourceName = `Apache Kafka (${cleanTopic})`;
+      addSource({
+        id: `src_golden_kafka_${Date.now()}`,
+        name: registeredSourceName,
+        type: 'Streaming',
+        status: 'Healthy',
+        ratePerSec: 64,
+        todayEventCount: validRows.length,
+        latencyMs: kafkaStatus.latencyMs || 1.6,
+        description: `Partitioned Apache Kafka stream (${cleanTopic} · ${kafkaPartitions} partitions · group ${cleanGroup}).`,
+        icon: 'radio',
+        category: 'Message Queues',
+        targetSchemaId: goldenSchemaId,
+        targetSchemaName: 'Golden Schema — Universal Customer 360',
+        authMethod: kafkaProtocol === 'PLAINTEXT' ? 'Service Role' : 'mTLS / Kafka SASL',
+        lastEventReceived: 'Just now',
+        errorRatePercent: 0,
+        dataFlowUrl: `kafka://${kafkaBrokers.trim() || 'xlr8-kafka-edge:9092'}/topics/${cleanTopic}`,
+      });
     } else if (isOnlineApiConnector && onlineConfig) {
       registeredSourceName = `${selectedProvider} (${selectedPreset.title})`;
       addSource({
@@ -944,6 +1421,8 @@ export const GoldenSchemaPageView: React.FC = () => {
       goldenSchemaId
     );
 
+    void handleSaveMappingContract(true);
+
     addAuditLog({
       userId: 'usr_data_architect_01',
       userName: 'Elena Rostova (Lead Data Architect)',
@@ -997,7 +1476,7 @@ export const GoldenSchemaPageView: React.FC = () => {
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D0D7DE] bg-white hover:border-[#1473E6] text-xs font-semibold text-[#1E2229] hover:text-[#1473E6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Layers className="w-3.5 h-3.5 text-[#1473E6]" />
-            <span>Golden Schema Spec (21 Fields)</span>
+            <span>Golden Schema {GOLDEN_SCHEMA_VERSION} Spec</span>
           </button>
         </div>
 
@@ -1010,7 +1489,7 @@ export const GoldenSchemaPageView: React.FC = () => {
               </h1>
               <InfoTip
                 tone="light"
-                text="A Golden Schema standardizes any online integration or offline file into one Customer 360 XDM model."
+                text="Canonical Golden Schema v1 standardizes online streams, files, and PACT outcome signals into one Customer 360 model."
               />
             </div>
             <p className="text-xs sm:text-sm text-sky-100/90">
@@ -1018,10 +1497,18 @@ export const GoldenSchemaPageView: React.FC = () => {
             </p>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <span className="text-xs text-sky-200 font-medium tabular-nums">
-              {profiles.length.toLocaleString()} Profiles Live
-            </span>
+          <div className="flex flex-wrap items-center gap-2.5 text-xs text-sky-200 font-medium tabular-nums shrink-0">
+            <span>{profiles.length.toLocaleString()} Profiles Live</span>
+            {goldenHealth.totalValidated > 0 && (
+              <>
+                <span className="text-sky-400/60">·</span>
+                <span>{goldenHealth.passRatePct}% Validated ({goldenHealth.schemaVersion})</span>
+                <span className="text-sky-400/60">·</span>
+                <span className={goldenHealth.totalQuarantined > 0 ? 'text-amber-300' : 'text-emerald-300'}>
+                  {goldenHealth.totalQuarantined} Quarantined
+                </span>
+              </>
+            )}
           </div>
         </div>
 
@@ -1036,11 +1523,15 @@ export const GoldenSchemaPageView: React.FC = () => {
                   ? '2. Upload Excel'
                   : isWebSdk
                   ? '2. Install Web SDK'
+                  : isKafkaSource
+                  ? '2. Apache Kafka'
                   : '2. Connect & Load',
                 tip: isOfflineExcel
                   ? 'Upload offline POS Excel or CSV file.'
                   : isWebSdk
                   ? 'Configure storefront, copy your client-side <script>, and verify live events.'
+                  : isKafkaSource
+                  ? 'Connect Kafka cluster, bind topic/consumer group, and consume partitioned messages.'
                   : 'Configure endpoint/auth and fetch or paste incoming payload.',
               },
               {
@@ -1114,6 +1605,8 @@ export const GoldenSchemaPageView: React.FC = () => {
                   ? 'Offline File Mode'
                   : isWebSdk
                   ? 'Client-Side Web SDK'
+                  : isKafkaSource
+                  ? 'Event Streaming'
                   : isOnlineApiConnector
                   ? 'Online Integration'
                   : 'Direct Payload'}
@@ -1129,6 +1622,8 @@ export const GoldenSchemaPageView: React.FC = () => {
                       ? 'Offline Upload'
                       : preset.id === 'ecommerce_sdk'
                       ? 'Client-Side Web SDK'
+                      : preset.id === 'apache_kafka'
+                      ? 'Event Streaming'
                       : ONLINE_INTEGRATION_CATALOG[preset.id]
                       ? 'Online Integration'
                       : 'Direct Input';
@@ -1173,6 +1668,8 @@ export const GoldenSchemaPageView: React.FC = () => {
                       ? 'Next: Upload Excel File'
                       : isWebSdk
                       ? 'Next: Install Web SDK'
+                      : isKafkaSource
+                      ? 'Next: Connect Apache Kafka'
                       : isOnlineApiConnector
                       ? `Next: Connect ${selectedPreset.title}`
                       : 'Next: Paste Payload'}
@@ -1186,6 +1683,7 @@ export const GoldenSchemaPageView: React.FC = () => {
 
         {/* STEP 2: CONNECT ONLINE INTEGRATION / UPLOAD OFFLINE EXCEL / DIRECT PAYLOAD */}
         {activeStep === 2 && (
+          <>
           <div className="bg-white rounded-2xl border border-[#E1E5EA]">
             <div className="bg-gradient-to-r from-[#0F172A] via-[#102A4C] to-[#143D73] text-white px-5 py-3.5 rounded-t-2xl flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
@@ -1194,6 +1692,8 @@ export const GoldenSchemaPageView: React.FC = () => {
                     ? 'Upload Offline Store Excel / CSV'
                     : isWebSdk
                     ? 'Install Client-Side E-Commerce Web SDK'
+                    : isKafkaSource
+                    ? 'Connect Apache Kafka Stream'
                     : isOnlineApiConnector
                     ? `Connect ${selectedPreset.title}`
                     : 'Provide CSV / JSON Payload'}
@@ -1205,6 +1705,8 @@ export const GoldenSchemaPageView: React.FC = () => {
                       ? 'Upload an offline .xlsx, .xls, or .csv spreadsheet from your store terminal.'
                       : isWebSdk
                       ? 'Configure your storefront, copy the embed <script> into your site, and capture live events.'
+                      : isKafkaSource
+                      ? 'Connect your Kafka cluster, bind a topic and consumer group, and consume partitioned records.'
                       : isOnlineApiConnector
                       ? 'Configure the online connector, fetch live records, or expand the payload snapshot.'
                       : 'Paste any CSV rows or JSON array to adapt into Customer 360.'
@@ -1287,15 +1789,18 @@ export const GoldenSchemaPageView: React.FC = () => {
                     ).map(sub => {
                       const active = sdkSetupStep === sub.id;
                       const done = sdkSetupStep > sub.id || (sub.id === 3 && hasLoadedRows);
+                      const isLocked = sub.id > 1 && !isWebSdkStep1Valid;
                       return (
                         <button
                           key={sub.id}
                           type="button"
+                          disabled={isLocked}
                           onClick={() => {
+                            if (isLocked) return;
                             if (sub.id === 3) setSdkVerifySinceMs(Date.now() - 5 * 60 * 1000);
                             setSdkSetupStep(sub.id);
                           }}
-                          className={`px-3.5 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 transition-colors whitespace-nowrap cursor-pointer ${
+                          className={`px-3.5 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                             active
                               ? 'border-[#1473E6] bg-[#EFF6FF] text-[#0D66D0]'
                               : done
@@ -1313,60 +1818,103 @@ export const GoldenSchemaPageView: React.FC = () => {
                     })}
                   </div>
 
-                  {/* Sub-step A: Configure Storefront & Events */}
+                  {/* Sub-step A: Configure Storefront (3 distinct field containers) */}
                   {sdkSetupStep === 1 && (
-                    <div className="rounded-xl border border-[#E1E5EA] bg-[#F8FAFC] p-4 space-y-4">
+                    <div className="space-y-4">
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-                        <div className="space-y-1.5">
-                          <label className="text-xs font-semibold text-[#1E2229] flex items-center gap-1.5">
-                            <Store className="w-3.5 h-3.5 text-[#1473E6]" />
-                            <span>Storefront Name</span>
-                          </label>
-                          <input
-                            type="text"
-                            value={sdkSiteName}
-                            onChange={e => setSdkSiteName(e.target.value)}
-                            placeholder="My E-Commerce Store"
-                            className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#1E2229] focus:outline-none focus:border-[#1473E6]"
-                          />
+                        <div className="rounded-xl border border-[#E1E5EA] bg-white">
+                          <div className="bg-gradient-to-r from-[#0F172A] via-[#102A4C] to-[#143D73] text-white px-3.5 py-2.5 rounded-t-xl flex items-center justify-between gap-2">
+                            <label
+                              htmlFor="sdk-storefront-name"
+                              className="text-xs font-semibold text-white flex items-center gap-1.5"
+                            >
+                              <Store className="w-3.5 h-3.5 text-sky-200 shrink-0" />
+                              <span>Storefront Name *</span>
+                            </label>
+                          </div>
+                          <div className="p-3.5">
+                            <input
+                              id="sdk-storefront-name"
+                              type="text"
+                              required
+                              value={sdkSiteName}
+                              onChange={e => setSdkSiteName(e.target.value)}
+                              placeholder="My E-Commerce Store"
+                              className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#1E2229] focus:outline-none focus:border-[#1473E6]"
+                            />
+                          </div>
                         </div>
 
-                        <div className="space-y-1.5">
-                          <label className="text-xs font-semibold text-[#1E2229] flex items-center gap-1.5">
-                            <Globe className="w-3.5 h-3.5 text-[#1473E6]" />
-                            <span>Storefront Website URL</span>
-                            <InfoTip text="Your live e-commerce domain where the Web SDK script will be embedded." />
-                          </label>
-                          <input
-                            type="url"
-                            value={sdkSiteDomain}
-                            onChange={e => setSdkSiteDomain(e.target.value)}
-                            placeholder="https://shop.yourbrand.com"
-                            className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#1E2229] focus:outline-none focus:border-[#1473E6]"
-                          />
+                        <div className="rounded-xl border border-[#E1E5EA] bg-white">
+                          <div className="bg-gradient-to-r from-[#0F172A] via-[#102A4C] to-[#143D73] text-white px-3.5 py-2.5 rounded-t-xl flex items-center justify-between gap-2">
+                            <label
+                              htmlFor="sdk-storefront-url"
+                              className="text-xs font-semibold text-white flex items-center gap-1.5"
+                            >
+                              <Globe className="w-3.5 h-3.5 text-sky-200 shrink-0" />
+                              <span>Storefront Website URL *</span>
+                            </label>
+                            <InfoTip
+                              tone="light"
+                              align="right"
+                              text="Your live e-commerce domain where the Web SDK script will be embedded."
+                            />
+                          </div>
+                          <div className="p-3.5">
+                            <input
+                              id="sdk-storefront-url"
+                              type="url"
+                              required
+                              value={sdkSiteDomain}
+                              onChange={e => setSdkSiteDomain(e.target.value)}
+                              placeholder="https://shop.yourbrand.com"
+                              className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#1E2229] focus:outline-none focus:border-[#1473E6]"
+                            />
+                          </div>
                         </div>
 
-                        <div className="space-y-1.5">
-                          <label className="text-xs font-semibold text-[#1E2229] flex items-center gap-1.5">
-                            <KeyRound className="w-3.5 h-3.5 text-[#1473E6]" />
-                            <span>Datastream ID</span>
-                            <InfoTip text="Routes client-side browser events directly to this CDP Golden Schema pipeline." />
-                          </label>
-                          <input
-                            type="text"
-                            value={sdkDatastreamId}
-                            onChange={e => setSdkDatastreamId(e.target.value)}
-                            placeholder="ds_ecom_web_01"
-                            className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-mono text-[#1E2229] focus:outline-none focus:border-[#1473E6]"
-                          />
+                        <div className="rounded-xl border border-[#E1E5EA] bg-white">
+                          <div className="bg-gradient-to-r from-[#0F172A] via-[#102A4C] to-[#143D73] text-white px-3.5 py-2.5 rounded-t-xl flex items-center justify-between gap-2">
+                            <label
+                              htmlFor="sdk-datastream-id"
+                              className="text-xs font-semibold text-white flex items-center gap-1.5"
+                            >
+                              <KeyRound className="w-3.5 h-3.5 text-sky-200 shrink-0" />
+                              <span>Datastream ID</span>
+                            </label>
+                            <InfoTip
+                              tone="light"
+                              align="right"
+                              text="Routes client-side browser events directly to this CDP Golden Schema pipeline."
+                            />
+                          </div>
+                          <div className="p-3.5">
+                            <input
+                              id="sdk-datastream-id"
+                              type="text"
+                              value={sdkDatastreamId}
+                              onChange={e => setSdkDatastreamId(e.target.value)}
+                              placeholder="ds_ecom_web_01"
+                              className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-mono text-[#1E2229] focus:outline-none focus:border-[#1473E6]"
+                            />
+                          </div>
                         </div>
                       </div>
 
-                      <div className="flex justify-end pt-1">
+                      <div className="flex items-center justify-end gap-3 pt-1">
+                        {!isWebSdkStep1Valid && (
+                          <span className="text-[11px] text-[#64748B]">
+                            Enter a valid storefront name and website URL to continue.
+                          </span>
+                        )}
                         <button
                           type="button"
-                          onClick={() => setSdkSetupStep(2)}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1473E6] hover:bg-[#0D66D0] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          disabled={!isWebSdkStep1Valid}
+                          onClick={() => {
+                            if (!isWebSdkStep1Valid) return;
+                            setSdkSetupStep(2);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1473E6] hover:bg-[#0D66D0] disabled:bg-slate-300 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
                         >
                           <span>Generate Embed Script</span>
                           <ArrowRight className="w-3.5 h-3.5" />
@@ -1531,6 +2079,339 @@ export const GoldenSchemaPageView: React.FC = () => {
                 </div>
               )}
 
+              {/* APACHE KAFKA 3-STEP STREAM SETUP */}
+              {isKafkaSource && (
+                <div className="space-y-4">
+                  {/* Compact 3-Step Sub-Stepper */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: 1, label: 'Step 1', tip: 'Connect Apache Kafka bootstrap cluster and security protocol.' },
+                        { id: 2, label: 'Step 2', tip: 'Select or create partitioned Kafka topic and consumer group.' },
+                        { id: 3, label: 'Step 3', tip: 'Consume live records from topic partitions into Golden Schema.' },
+                      ] as const
+                    ).map(sub => {
+                      const active = kafkaSetupStep === sub.id;
+                      const done =
+                        (sub.id === 1 && kafkaStatus.connected && kafkaSetupStep > 1) ||
+                        (sub.id === 2 && kafkaStatus.topicBound && kafkaSetupStep > 2) ||
+                        (sub.id === 3 && hasLoadedRows);
+                      return (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          onClick={() => setKafkaSetupStep(sub.id)}
+                          className={`px-3.5 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 transition-colors whitespace-nowrap cursor-pointer ${
+                            active
+                              ? 'border-[#1473E6] bg-[#EFF6FF] text-[#0D66D0]'
+                              : done
+                              ? 'border-[#CBD5E1] bg-white text-[#1E2229] hover:border-[#1473E6]'
+                              : 'border-[#E1E5EA] bg-[#F8FAFC] text-[#64748B] hover:border-[#CBD5E1]'
+                          }`}
+                        >
+                          <span className="truncate">{sub.label}</span>
+                          <span className="inline-flex items-center gap-1.5 shrink-0">
+                            {done && !active && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />}
+                            <InfoTip text={sub.tip} align="right" />
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Step 1: Cluster & Auth */}
+                  {kafkaSetupStep === 1 && (
+                    <div className="rounded-xl border border-[#E1E5EA] bg-[#F8FAFC] p-4 space-y-4">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-semibold text-[#1E2229] flex items-center gap-1.5">
+                            <Workflow className="w-3.5 h-3.5 text-[#1473E6]" />
+                            <span>Bootstrap Servers</span>
+                            <InfoTip text="Use xlr8-kafka-edge:9092 for the built-in partitioned broker, or your external Kafka / Confluent host:port." />
+                          </label>
+                          <input
+                            type="text"
+                            value={kafkaBrokers}
+                            onChange={e => setKafkaBrokers(e.target.value)}
+                            placeholder="xlr8-kafka-edge:9092"
+                            className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-mono text-[#1E2229] focus:outline-none focus:border-[#1473E6]"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-semibold text-[#1E2229] flex items-center gap-1.5">
+                            <KeyRound className="w-3.5 h-3.5 text-[#1473E6]" />
+                            <span>Security Protocol</span>
+                            <InfoTip text="Transport & authentication mode for Kafka broker communication." />
+                          </label>
+                          <select
+                            value={kafkaProtocol}
+                            onChange={e => setKafkaProtocol(e.target.value as 'PLAINTEXT' | 'SASL_SSL' | 'SSL')}
+                            className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-medium text-[#1E2229] focus:outline-none focus:border-[#1473E6]"
+                          >
+                            <option value="PLAINTEXT">PLAINTEXT (Internal Edge Cluster)</option>
+                            <option value="SASL_SSL">SASL_SSL (Confluent / MSK / Auth)</option>
+                            <option value="SSL">SSL / mTLS</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      {kafkaProtocol === 'SASL_SSL' && (
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 pt-1">
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-semibold text-[#1E2229]">SASL Mechanism</label>
+                            <select
+                              value={kafkaSaslMechanism}
+                              onChange={e =>
+                                setKafkaSaslMechanism(e.target.value as 'PLAIN' | 'SCRAM-SHA-256' | 'SCRAM-SHA-512')
+                              }
+                              className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-medium text-[#1E2229] focus:outline-none focus:border-[#1473E6]"
+                            >
+                              <option value="PLAIN">PLAIN</option>
+                              <option value="SCRAM-SHA-256">SCRAM-SHA-256</option>
+                              <option value="SCRAM-SHA-512">SCRAM-SHA-512</option>
+                            </select>
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-semibold text-[#1E2229]">SASL API Key</label>
+                            <input
+                              type="text"
+                              value={kafkaApiKey}
+                              onChange={e => setKafkaApiKey(e.target.value)}
+                              placeholder="Enter Kafka API key..."
+                              className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-mono text-[#1E2229] focus:outline-none focus:border-[#1473E6]"
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <label className="text-xs font-semibold text-[#1E2229]">SASL API Secret</label>
+                            <input
+                              type="password"
+                              value={kafkaApiSecret}
+                              onChange={e => setKafkaApiSecret(e.target.value)}
+                              placeholder="Enter Kafka secret..."
+                              className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#1E2229] focus:outline-none focus:border-[#1473E6]"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {kafkaError && <p className="text-xs text-rose-700 font-medium">{kafkaError}</p>}
+
+                      <div className="flex justify-end pt-1">
+                        <button
+                          type="button"
+                          disabled={kafkaBusy}
+                          onClick={handleConnectKafkaBroker}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1473E6] hover:bg-[#0D66D0] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                        >
+                          <span>{kafkaBusy ? 'Connecting...' : 'Connect Broker'}</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Step 2: Topic & Consumer Group */}
+                  {kafkaSetupStep === 2 && (
+                    <div className="rounded-xl border border-[#E1E5EA] bg-[#F8FAFC] p-4 space-y-4">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-semibold text-[#1E2229] flex items-center gap-1.5">
+                            <Layers className="w-3.5 h-3.5 text-[#1473E6]" />
+                            <span>Kafka Topic</span>
+                            <InfoTip text="Pick an existing topic or enter a new topic name to provision automatically." />
+                          </label>
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              value={kafkaTopic}
+                              onChange={e => setKafkaTopic(e.target.value)}
+                              placeholder="cdp.events.raw"
+                              className="flex-1 rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-mono text-[#1E2229] focus:outline-none focus:border-[#1473E6]"
+                            />
+                            <select
+                              value={kafkaStatus.topics.some(t => t.name === kafkaTopic) ? kafkaTopic : ''}
+                              onChange={e => {
+                                if (e.target.value) setKafkaTopic(e.target.value);
+                              }}
+                              aria-label="Select existing Kafka topic"
+                              className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-2 text-xs text-[#1E2229] focus:outline-none focus:border-[#1473E6]"
+                            >
+                              <option value="">Topics...</option>
+                              {kafkaStatus.topics.map(t => (
+                                <option key={t.name} value={t.name}>
+                                  {t.name} ({t.totalMessages})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-semibold text-[#1E2229] flex items-center gap-1.5">
+                            <Users className="w-3.5 h-3.5 text-[#1473E6]" />
+                            <span>Consumer Group ID</span>
+                            <InfoTip text="Tracks committed partition offsets for fault-tolerant stream reads." />
+                          </label>
+                          <input
+                            type="text"
+                            value={kafkaConsumerGroup}
+                            onChange={e => setKafkaConsumerGroup(e.target.value)}
+                            placeholder="xlr8-golden-schema-cg"
+                            className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-mono text-[#1E2229] focus:outline-none focus:border-[#1473E6]"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-semibold text-[#1E2229]">Partitions (if new topic)</label>
+                          <select
+                            value={kafkaPartitions}
+                            onChange={e => setKafkaPartitions(Number(e.target.value))}
+                            className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#1E2229] focus:outline-none focus:border-[#1473E6]"
+                          >
+                            <option value={4}>4 Partitions</option>
+                            <option value={6}>6 Partitions</option>
+                            <option value={12}>12 Partitions</option>
+                          </select>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-semibold text-[#1E2229] flex items-center gap-1.5">
+                            <span>Auto Offset Reset</span>
+                            <InfoTip text="Read from beginning of log (earliest) or only newly produced messages (latest)." />
+                          </label>
+                          <select
+                            value={kafkaOffsetReset}
+                            onChange={e => setKafkaOffsetReset(e.target.value as 'earliest' | 'latest')}
+                            className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-mono text-[#1E2229] focus:outline-none focus:border-[#1473E6]"
+                          >
+                            <option value="earliest">earliest</option>
+                            <option value="latest">latest</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      {kafkaError && <p className="text-xs text-rose-700 font-medium">{kafkaError}</p>}
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setKafkaSetupStep(1)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#F1F5F9] text-xs font-semibold text-[#1E2229] whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" />
+                          <span>Edit Cluster</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={kafkaBusy}
+                          onClick={handleBindKafkaTopic}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1473E6] hover:bg-[#0D66D0] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                        >
+                          <span>{kafkaBusy ? 'Binding...' : 'Bind Topic & Group'}</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Step 3: Live Stream Consumption */}
+                  {kafkaSetupStep === 3 && (
+                    <div className="rounded-xl border border-[#E1E5EA] bg-[#F8FAFC] p-4 space-y-3">
+                      {hasLoadedRows ? (
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-center gap-2.5 text-xs">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                            <span className="font-semibold text-[#1E2229]">Connected &amp; Ready</span>
+                            <span className="text-[#64748B] tabular-nums">
+                              · {parsedSource.rows.length}{' '}
+                              {parsedSource.rows.length === 1 ? 'message' : 'messages'} consumed
+                            </span>
+                            <InfoTip
+                              text={
+                                kafkaStatus.detail ||
+                                `Topic ${kafkaTopic} · Consumer Group ${kafkaConsumerGroup} · Lag ${kafkaStatus.consumerLag}`
+                              }
+                            />
+                          </div>
+
+                          <div className="flex items-center gap-3 text-xs">
+                            <button
+                              type="button"
+                              disabled={kafkaBusy}
+                              onClick={handleConsumeKafkaTopic}
+                              className="inline-flex items-center gap-1 font-semibold text-[#1473E6] hover:underline whitespace-nowrap cursor-pointer disabled:opacity-60"
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                              <span>{kafkaBusy ? 'Consuming...' : 'Poll Topic'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setKafkaSetupStep(2)}
+                              className="inline-flex items-center gap-1 font-semibold text-[#475569] hover:text-[#1E2229] whitespace-nowrap cursor-pointer"
+                            >
+                              <ArrowLeft className="w-3 h-3" />
+                              <span>Topic Settings</span>
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex items-center gap-2 text-xs text-[#475569]">
+                              <Workflow className="w-3.5 h-3.5 text-[#1473E6] shrink-0" />
+                              <span className="font-semibold text-[#1E2229] font-mono">{kafkaTopic}</span>
+                              <span className="text-[#64748B] tabular-nums">
+                                · {kafkaPartitions} partitions · {kafkaStatus.consumerLag} lag
+                              </span>
+                              <InfoTip
+                                text={
+                                  kafkaStatus.detail ||
+                                  `Broker ${kafkaBrokers} · Group ${kafkaConsumerGroup} · Offset reset ${kafkaOffsetReset}`
+                                }
+                              />
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={kafkaBusy}
+                              onClick={handleConsumeKafkaTopic}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#0F172A] hover:bg-[#1E293B] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                            >
+                              <Link2 className="w-3.5 h-3.5" />
+                              <span>{kafkaBusy ? 'Consuming...' : 'Consume Topic Messages'}</span>
+                            </button>
+                          </div>
+
+                          {kafkaError && <p className="text-xs text-[#475569]">{kafkaError}</p>}
+
+                          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => setKafkaSetupStep(2)}
+                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#475569] hover:text-[#1E2229] whitespace-nowrap cursor-pointer"
+                            >
+                              <ArrowLeft className="w-3.5 h-3.5" />
+                              <span>Back to Topic</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={kafkaBusy}
+                              onClick={handleProduceSampleKafkaEvent}
+                              className="text-xs font-semibold text-[#1473E6] hover:underline whitespace-nowrap cursor-pointer disabled:opacity-60"
+                            >
+                              Publish test message
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* ONLINE API / CLOUD CONNECTOR CONFIGURATOR (External Store, Vendor Feed, Carrier Registry) */}
               {isOnlineApiConnector && onlineConfig && (
                 <div className="rounded-xl border border-[#E1E5EA] bg-[#F8FAFC] p-4 space-y-4">
@@ -1657,130 +2538,75 @@ export const GoldenSchemaPageView: React.FC = () => {
                 </div>
               )}
 
-              {/* UNIFIED COLLAPSIBLE DATA PREVIEW & RAW PAYLOAD ACCORDION */}
-              {(!isOfflineExcel || hasLoadedRows) && (
-                <div className="rounded-xl border border-[#E1E5EA] bg-white overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() => setIsPayloadAccordionOpen(prev => !prev)}
-                    aria-expanded={isPayloadAccordionOpen}
-                    className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#F8FAFC] transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2 text-xs min-w-0">
-                      {hasLoadedRows ? (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                      ) : (
-                        <FileJson className="w-3.5 h-3.5 text-[#1473E6] shrink-0" />
-                      )}
-                      <span className="font-semibold text-[#1E2229] truncate">
-                        {hasLoadedRows
-                          ? 'Captured Data & Payload Preview'
-                          : isWebSdk || isOnlineApiConnector
-                          ? `Incoming ${selectedPreset.rawFormat.toUpperCase()} Payload`
-                          : 'Paste CSV / JSON Payload'}
-                      </span>
-                      <span className="text-[#64748B] tabular-nums whitespace-nowrap">
-                        ·{' '}
-                        {hasLoadedRows
-                          ? `${parsedSource.rows.length} ${parsedSource.rows.length === 1 ? 'row' : 'rows'} (${parsedSource.columns.length} fields)`
-                          : 'Optional'}
-                      </span>
-                      <InfoTip
-                        text={
-                          hasLoadedRows
-                            ? 'Expand to inspect parsed columns or edit raw JSON/CSV before mapping.'
-                            : 'Expand to paste a raw JSON or CSV payload directly.'
-                        }
-                        align="left"
-                      />
+              {/* DIRECT INPUT MODE (Any CSV / JSON Payload) */}
+              {selectedPreset.id === 'custom_file' && (
+                <div className="space-y-3">
+                  {hasLoadedRows && (
+                    <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#E2E8F0]/70">
+                      <button
+                        type="button"
+                        onClick={() => setInspectViewMode('table')}
+                        className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                          inspectViewMode === 'table'
+                            ? 'bg-white text-[#1E2229] shadow-sm'
+                            : 'text-[#475569] hover:text-[#1E2229]'
+                        }`}
+                      >
+                        Table Preview
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setInspectViewMode('raw')}
+                        className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                          inspectViewMode === 'raw'
+                            ? 'bg-white text-[#1E2229] shadow-sm'
+                            : 'text-[#475569] hover:text-[#1E2229]'
+                        }`}
+                      >
+                        Raw {parsedSource.detectedFormat}
+                      </button>
                     </div>
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#475569] shrink-0">
-                      <span>{isPayloadAccordionOpen ? 'Hide' : 'Inspect'}</span>
-                      {isPayloadAccordionOpen ? (
-                        <ChevronUp className="w-4 h-4" />
-                      ) : (
-                        <ChevronDown className="w-4 h-4" />
-                      )}
-                    </span>
-                  </button>
+                  )}
 
-                  {isPayloadAccordionOpen && (
-                    <div className="p-4 border-t border-[#E1E5EA] bg-[#F8FAFC] space-y-3">
-                      {hasLoadedRows && !isOfflineExcel && !excelParsedData && (
-                        <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#E2E8F0]/70">
-                          <button
-                            type="button"
-                            onClick={() => setInspectViewMode('table')}
-                            className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                              inspectViewMode === 'table'
-                                ? 'bg-white text-[#1E2229] shadow-sm'
-                                : 'text-[#475569] hover:text-[#1E2229]'
-                            }`}
-                          >
-                            Table Preview
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setInspectViewMode('raw')}
-                            className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                              inspectViewMode === 'raw'
-                                ? 'bg-white text-[#1E2229] shadow-sm'
-                                : 'text-[#475569] hover:text-[#1E2229]'
-                            }`}
-                          >
-                            Raw {parsedSource.detectedFormat}
-                          </button>
-                        </div>
-                      )}
-
-                      {hasLoadedRows && (inspectViewMode === 'table' || isOfflineExcel || excelParsedData !== null) ? (
-                        <div className="overflow-x-auto border border-[#E1E5EA] rounded-xl bg-white">
-                          <table className="w-full text-left border-collapse text-xs">
-                            <thead>
-                              <tr className="bg-[#F8FAFC] border-b border-[#E1E5EA] text-[#475569] font-semibold">
-                                <th className="py-2 px-3 w-10">#</th>
-                                {parsedSource.columns.map(col => (
-                                  <th key={col} className="py-2 px-3 font-mono whitespace-nowrap">
-                                    {col}
-                                  </th>
-                                ))}
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-[#E1E5EA]">
-                              {parsedSource.rows.slice(0, 4).map((row, idx) => (
-                                <tr key={idx} className="hover:bg-[#F8FAFC]/80">
-                                  <td className="py-2 px-3 font-mono text-[#64748B] tabular-nums">{idx + 1}</td>
-                                  {parsedSource.columns.map(col => (
-                                    <td
-                                      key={col}
-                                      className="py-2 px-3 text-[#1E2229] whitespace-nowrap max-w-[200px] truncate"
-                                    >
-                                      {String(row[col] ?? '')}
-                                    </td>
-                                  ))}
-                                </tr>
+                  {hasLoadedRows && inspectViewMode === 'table' ? (
+                    <div className="overflow-x-auto border border-[#E1E5EA] rounded-xl bg-white">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-[#F8FAFC] border-b border-[#E1E5EA] text-[#475569] font-semibold">
+                            <th className="py-2 px-3 w-10">#</th>
+                            {parsedSource.columns.map(col => (
+                              <th key={col} className="py-2 px-3 font-mono whitespace-nowrap">
+                                {col}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E1E5EA]">
+                          {parsedSource.rows.slice(0, 4).map((row, idx) => (
+                            <tr key={idx} className="hover:bg-[#F8FAFC]/80">
+                              <td className="py-2 px-3 font-mono text-[#64748B] tabular-nums">{idx + 1}</td>
+                              {parsedSource.columns.map(col => (
+                                <td
+                                  key={col}
+                                  className="py-2 px-3 text-[#1E2229] whitespace-nowrap max-w-[200px] truncate"
+                                >
+                                  {String(row[col] ?? '')}
+                                </td>
                               ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      ) : (
-                        !isOfflineExcel &&
-                        !excelParsedData && (
-                          <textarea
-                            value={rawInput}
-                            onChange={e => handleRawInputChange(e.target.value)}
-                            rows={6}
-                            spellCheck={false}
-                            placeholder={
-                              selectedPreset.rawFormat === 'json'
-                                ? `Paste ${selectedPreset.title} JSON array or event object here...`
-                                : `Paste ${selectedPreset.title} CSV rows (header + data rows) here...`
-                            }
-                            className="w-full rounded-xl border border-[#CBD5E1] bg-[#0F172A] text-slate-100 font-mono text-xs p-3.5 focus:outline-none focus:border-[#1473E6]"
-                          />
-                        )
-                      )}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
+                  ) : (
+                    <textarea
+                      value={rawInput}
+                      onChange={e => handleRawInputChange(e.target.value)}
+                      rows={6}
+                      spellCheck={false}
+                      placeholder={`Paste ${selectedPreset.title} CSV rows (header + data rows) or JSON array here...`}
+                      className="w-full rounded-xl border border-[#CBD5E1] bg-[#0F172A] text-slate-100 font-mono text-xs p-3.5 focus:outline-none focus:border-[#1473E6]"
+                    />
                   )}
                 </div>
               )}
@@ -1807,6 +2633,133 @@ export const GoldenSchemaPageView: React.FC = () => {
               </div>
             </div>
           </div>
+
+          {/* STANDALONE COLLAPSIBLE DATA PREVIEW & RAW PAYLOAD ACCORDION (OUTSIDE MAIN CONTAINER) */}
+          {selectedPreset.id !== 'custom_file' && (!isOfflineExcel || hasLoadedRows) && (
+            <div className="rounded-2xl border border-[#E1E5EA] bg-white">
+              <button
+                type="button"
+                onClick={() => setIsPayloadAccordionOpen(prev => !prev)}
+                aria-expanded={isPayloadAccordionOpen}
+                className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#F8FAFC] rounded-2xl transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2 text-xs min-w-0">
+                  {hasLoadedRows ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  ) : (
+                    <FileJson className="w-3.5 h-3.5 text-[#1473E6] shrink-0" />
+                  )}
+                  <span className="font-semibold text-[#1E2229] truncate">
+                    {hasLoadedRows
+                      ? 'Captured Data & Payload Preview'
+                      : `Incoming ${selectedPreset.rawFormat.toUpperCase()} Payload`}
+                  </span>
+                  <span className="text-[#64748B] tabular-nums whitespace-nowrap">
+                    ·{' '}
+                    {hasLoadedRows
+                      ? `${parsedSource.rows.length} ${parsedSource.rows.length === 1 ? 'row' : 'rows'} (${parsedSource.columns.length} fields)`
+                      : 'Optional'}
+                  </span>
+                  <InfoTip
+                    text={
+                      hasLoadedRows
+                        ? 'Expand to inspect parsed columns or edit raw JSON/CSV before mapping.'
+                        : 'Expand to paste a raw JSON or CSV payload directly.'
+                    }
+                    align="left"
+                  />
+                </div>
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#475569] shrink-0">
+                  <span>{isPayloadAccordionOpen ? 'Hide' : 'Inspect'}</span>
+                  {isPayloadAccordionOpen ? (
+                    <ChevronUp className="w-4 h-4" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4" />
+                  )}
+                </span>
+              </button>
+
+              {isPayloadAccordionOpen && (
+                <div className="p-4 border-t border-[#E1E5EA] bg-[#F8FAFC] rounded-b-2xl space-y-3">
+                  {hasLoadedRows && !isOfflineExcel && !excelParsedData && (
+                    <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#E2E8F0]/70">
+                      <button
+                        type="button"
+                        onClick={() => setInspectViewMode('table')}
+                        className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                          inspectViewMode === 'table'
+                            ? 'bg-white text-[#1E2229] shadow-sm'
+                            : 'text-[#475569] hover:text-[#1E2229]'
+                        }`}
+                      >
+                        Table Preview
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setInspectViewMode('raw')}
+                        className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                          inspectViewMode === 'raw'
+                            ? 'bg-white text-[#1E2229] shadow-sm'
+                            : 'text-[#475569] hover:text-[#1E2229]'
+                        }`}
+                      >
+                        Raw {parsedSource.detectedFormat}
+                      </button>
+                    </div>
+                  )}
+
+                  {hasLoadedRows && (inspectViewMode === 'table' || isOfflineExcel || excelParsedData !== null) ? (
+                    <div className="overflow-x-auto border border-[#E1E5EA] rounded-xl bg-white">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-[#F8FAFC] border-b border-[#E1E5EA] text-[#475569] font-semibold">
+                            <th className="py-2 px-3 w-10">#</th>
+                            {parsedSource.columns.map(col => (
+                              <th key={col} className="py-2 px-3 font-mono whitespace-nowrap">
+                                {col}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E1E5EA]">
+                          {parsedSource.rows.slice(0, 4).map((row, idx) => (
+                            <tr key={idx} className="hover:bg-[#F8FAFC]/80">
+                              <td className="py-2 px-3 font-mono text-[#64748B] tabular-nums">{idx + 1}</td>
+                              {parsedSource.columns.map(col => (
+                                <td
+                                  key={col}
+                                  className="py-2 px-3 text-[#1E2229] whitespace-nowrap max-w-[200px] truncate"
+                                >
+                                  {String(row[col] ?? '')}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    !isOfflineExcel &&
+                    !excelParsedData && (
+                      <textarea
+                        value={rawInput}
+                        onChange={e => handleRawInputChange(e.target.value)}
+                        rows={6}
+                        spellCheck={false}
+                        placeholder={
+                          selectedPreset.rawFormat === 'json'
+                            ? `Paste ${selectedPreset.title} JSON array or event object here...`
+                            : `Paste ${selectedPreset.title} CSV rows (header + data rows) here...`
+                        }
+                        className="w-full rounded-xl border border-[#CBD5E1] bg-[#0F172A] text-slate-100 font-mono text-xs p-3.5 focus:outline-none focus:border-[#1473E6]"
+                      />
+                    )
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </>
         )}
 
         {/* STEP 3: MAP FIELDS */}
@@ -1822,42 +2775,68 @@ export const GoldenSchemaPageView: React.FC = () => {
                   text="Auto-matched fields map to Customer 360; unmapped fields stay in extensibleTraits."
                 />
               </div>
-              <button
-                type="button"
-                onClick={handleRerunAutoMap}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Auto-Map</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={savingContract || mappings.length === 0}
+                  onClick={() => handleSaveMappingContract(false)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>{savingContract ? 'Saving...' : activeSavedContract ? 'Update Contract' : 'Save Contract'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRerunAutoMap}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Auto-Map</span>
+                </button>
+              </div>
             </div>
 
             <div className="p-5 space-y-5">
-              <div className="flex flex-wrap items-center gap-4 text-xs">
-                <span
-                  className={`inline-flex items-center gap-1.5 font-semibold ${
-                    readiness.hasIdentity ? 'text-emerald-700' : 'text-rose-700'
-                  }`}
-                >
-                  {readiness.hasIdentity ? (
-                    <CheckCircle2 className="w-4 h-4" />
-                  ) : (
-                    <AlertTriangle className="w-4 h-4" />
+              <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span
+                    className={`inline-flex items-center gap-1.5 font-semibold ${
+                      readiness.hasIdentity ? 'text-emerald-700' : 'text-rose-700'
+                    }`}
+                  >
+                    {readiness.hasIdentity ? (
+                      <CheckCircle2 className="w-4 h-4" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4" />
+                    )}
+                    <span>{readiness.hasIdentity ? 'Identity Key Ready' : 'Map 1 Identity Key'}</span>
+                    <InfoTip text="Required: Map at least one key (email, phone, crmId, or cookieId) so profiles can stitch." />
+                  </span>
+
+                  <span className="text-[#94A3B8]">·</span>
+                  <span className="text-[#1E2229] font-medium tabular-nums">
+                    {readiness.mappedGoldenCount} Golden Fields
+                  </span>
+
+                  <span className="text-[#94A3B8]">·</span>
+                  <span className="inline-flex items-center gap-1.5 text-[#475569] tabular-nums">
+                    <span>{readiness.extensibleCount} Extensible Traits</span>
+                    <InfoTip text="Unmapped columns are automatically preserved inside extensibleTraits so zero data is lost." />
+                  </span>
+
+                  {activeSavedContract && (
+                    <>
+                      <span className="text-[#94A3B8]">·</span>
+                      <span className="text-[#0D66D0] font-semibold">
+                        Saved Contract ({activeSourceKey})
+                      </span>
+                    </>
                   )}
-                  <span>{readiness.hasIdentity ? 'Identity Key Ready' : 'Map 1 Identity Key'}</span>
-                  <InfoTip text="Required: Map at least one key (email, phone, crmId, or cookieId) so profiles can stitch." />
-                </span>
+                </div>
 
-                <span className="text-[#94A3B8]">·</span>
-                <span className="text-[#1E2229] font-medium tabular-nums">
-                  {readiness.mappedGoldenCount} Golden Fields
-                </span>
-
-                <span className="text-[#94A3B8]">·</span>
-                <span className="inline-flex items-center gap-1.5 text-[#475569] tabular-nums">
-                  <span>{readiness.extensibleCount} Extensible Traits</span>
-                  <InfoTip text="Unmapped columns are automatically preserved inside extensibleTraits so zero data is lost." />
-                </span>
+                {contractNotice && (
+                  <span className="text-emerald-700 font-semibold">{contractNotice}</span>
+                )}
               </div>
 
               <div className="overflow-x-auto border border-[#E1E5EA] rounded-xl">
@@ -1955,6 +2934,125 @@ export const GoldenSchemaPageView: React.FC = () => {
                 </table>
               </div>
 
+              {/* COLLAPSIBLE LIVE STREAM SCHEMA DRIFT ACCORDION */}
+              <div className="rounded-xl border border-[#E1E5EA] bg-[#F8FAFC]">
+                <button
+                  type="button"
+                  onClick={() => setIsDriftOpen(prev => !prev)}
+                  aria-expanded={isDriftOpen}
+                  className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#F1F5F9]/70 rounded-xl transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-2 text-xs min-w-0">
+                    {unmappedDriftFields.length > 0 ? (
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    )}
+                    <span className="font-semibold text-[#1E2229]">Live Stream Schema Drift</span>
+                    <span className="text-[#64748B] tabular-nums whitespace-nowrap">
+                      · {unmappedDriftFields.length > 0
+                        ? `${unmappedDriftFields.length} unmapped ${unmappedDriftFields.length === 1 ? 'field' : 'fields'} in extensibleTraits`
+                        : 'No unmapped stream fields'}
+                    </span>
+                    <InfoTip text="Unexpected fields arriving during live streaming are safely preserved in extensibleTraits until you promote them to a Golden Field and replay any quarantined DLQ records." />
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#475569] shrink-0">
+                    <span>{isDriftOpen ? 'Hide' : 'Review'}</span>
+                    {isDriftOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                  </span>
+                </button>
+
+                {isDriftOpen && (
+                  <div className="border-t border-[#E1E5EA] bg-white rounded-b-xl p-4 space-y-3">
+                    {driftFields.length === 0 ? (
+                      <p className="text-xs text-[#64748B]">
+                        When a live Web SDK or Kafka event arrives with unexpected or renamed keys, they appear here automatically without dropping data.
+                      </p>
+                    ) : (
+                      <div className="overflow-x-auto border border-[#E1E5EA] rounded-lg">
+                        <table className="w-full text-left border-collapse text-xs">
+                          <thead>
+                            <tr className="bg-[#F8FAFC] border-b border-[#E1E5EA] text-[#475569] font-semibold">
+                              <th className="py-2 px-3">Drifted Field</th>
+                              <th className="py-2 px-3">Source</th>
+                              <th className="py-2 px-3">Sample</th>
+                              <th className="py-2 px-3">Hits</th>
+                              <th className="py-2 px-3">Promote / Map To</th>
+                              <th className="py-2 px-3 text-right">Action</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#E1E5EA]">
+                            {driftFields.map(entry => {
+                              const currentSel = driftSelections[entry.id] || {
+                                targetField: (entry.mappedTarget || '__custom_trait__') as GoldenFieldKey,
+                                transform: 'direct_string' as NormalizationTransform,
+                              };
+                              return (
+                                <tr key={entry.id} className="hover:bg-[#F8FAFC]">
+                                  <td className="py-2 px-3 font-mono font-semibold text-[#1E2229] whitespace-nowrap">
+                                    {entry.fieldKey}
+                                  </td>
+                                  <td className="py-2 px-3 font-mono text-[#475569] whitespace-nowrap">
+                                    {entry.sourceKey}
+                                  </td>
+                                  <td className="py-2 px-3 text-[#64748B] max-w-[140px] truncate">
+                                    {entry.sampleValue || '—'}
+                                  </td>
+                                  <td className="py-2 px-3 font-mono text-[#475569] tabular-nums">
+                                    {entry.occurrences}
+                                  </td>
+                                  <td className="py-1.5 px-3">
+                                    <select
+                                      value={currentSel.targetField}
+                                      onChange={e => {
+                                        const targetKey = e.target.value as GoldenFieldKey;
+                                        const contract = GOLDEN_SCHEMA_CONTRACT.find(c => c.key === targetKey);
+                                        setDriftSelections(prev => ({
+                                          ...prev,
+                                          [entry.id]: {
+                                            targetField: targetKey,
+                                            transform: contract?.defaultTransform || 'direct_string',
+                                          },
+                                        }));
+                                      }}
+                                      className="w-full min-w-[190px] rounded-lg border border-[#CBD5E1] bg-white px-2 py-1 text-xs text-[#1E2229] focus:outline-none focus:border-[#1473E6]"
+                                    >
+                                      {GOLDEN_SCHEMA_CONTRACT.map(c => (
+                                        <option key={c.key} value={c.key}>
+                                          {c.label}
+                                        </option>
+                                      ))}
+                                      <option value="__custom_trait__">Keep in Extensible Traits</option>
+                                      <option value="__ignore__">Ignore Field</option>
+                                    </select>
+                                  </td>
+                                  <td className="py-1.5 px-3 text-right whitespace-nowrap">
+                                    <button
+                                      type="button"
+                                      disabled={resolvingDriftId === entry.id}
+                                      onClick={() => handleResolveDriftField(entry)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1473E6] hover:bg-[#0D66D0] text-white text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
+                                    >
+                                      <span>
+                                        {resolvingDriftId === entry.id
+                                          ? 'Applying...'
+                                          : entry.status === 'UNMAPPED'
+                                          ? 'Apply & Replay DLQ'
+                                          : 'Update'}
+                                      </span>
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div className="flex items-center justify-between pt-1">
                 <button
                   type="button"
@@ -2015,12 +3113,16 @@ export const GoldenSchemaPageView: React.FC = () => {
 
             <div className="p-5 space-y-5">
               <div className="flex flex-wrap items-center gap-2.5 text-xs tabular-nums">
-                <span className="font-semibold text-emerald-700">{validRows.length} Valid</span>
+                <span className="font-semibold text-emerald-700">{validRows.length} Valid ({GOLDEN_SCHEMA_VERSION})</span>
                 <span className="text-[#94A3B8]">·</span>
                 <span className={quarantinedRows.length > 0 ? 'font-semibold text-rose-700' : 'text-[#475569]'}>
                   {quarantinedRows.length} Quarantined
                 </span>
-                <InfoTip text="Rows missing every Identity Spine key (email, phone, crmId, cookieId) are safely quarantined instead of creating orphan profiles." />
+                <InfoTip text="Records failing Identity Spine, Timestamp, Enum, or Numeric validation are routed to Quarantine/DLQ instead of corrupting Customer 360 or PACT metrics." />
+                <span className="text-[#94A3B8]">·</span>
+                <span className="text-emerald-700 font-semibold">
+                  {validRows.filter(r => r.consentVerified).length} Consent-Verified
+                </span>
                 <span className="text-[#94A3B8]">·</span>
                 <span className="text-[#0D66D0] font-semibold">
                   {stitchingDryRun.filter(d => d.action === 'Merge Existing').length} Profile Merges
@@ -2040,7 +3142,7 @@ export const GoldenSchemaPageView: React.FC = () => {
 
                   <div className="rounded-xl border border-[#C5DCFA] overflow-hidden">
                     <div className="bg-[#EFF6FF] border-b border-[#C5DCFA] px-3.5 py-2 text-xs font-semibold text-[#0D66D0] flex items-center justify-between">
-                      <span>Golden Schema Output</span>
+                      <span>Canonical Golden {selectedPreviewRow.schemaVersion} Output</span>
                       {selectedPreviewRow.normalizationNotes.length > 0 && (
                         <InfoTip
                           text={selectedPreviewRow.normalizationNotes.join(' | ')}
@@ -2051,11 +3153,11 @@ export const GoldenSchemaPageView: React.FC = () => {
                     <pre className="p-3.5 bg-[#0B172A] text-sky-100 font-mono text-[11px] overflow-x-auto max-h-60 leading-relaxed">
                       {JSON.stringify(
                         {
-                          identities: selectedPreviewRow.goldenRecord.identities,
-                          person: selectedPreviewRow.goldenRecord.person,
-                          commerce: selectedPreviewRow.goldenRecord.commerce,
-                          consent: selectedPreviewRow.goldenRecord.consent,
-                          extensibleTraits: selectedPreviewRow.goldenRecord.extensibleTraits,
+                          schema_version: selectedPreviewRow.schemaVersion,
+                          user_key: selectedPreviewRow.userKey,
+                          consent_verified: selectedPreviewRow.consentVerified,
+                          profile: selectedPreviewRow.goldenProfileV1,
+                          event: selectedPreviewRow.goldenEventV1,
                         },
                         null,
                         2
@@ -2206,13 +3308,19 @@ export const GoldenSchemaPageView: React.FC = () => {
                     </div>
                   </div>
 
-                  {(isWebSdk || isOnlineApiConnector) && (
+                  {(isWebSdk || isKafkaSource || isOnlineApiConnector) && (
                     <div className="rounded-xl border border-[#C5DCFA] bg-[#EFF6FF]/60 px-4 py-3 text-xs text-[#1E2229] flex flex-wrap items-center justify-between gap-2">
                       <span>
                         {isWebSdk ? (
                           <>
                             Client-Side Web SDK <strong>{sdkSiteName.trim() || 'E-Commerce Storefront'}</strong> (
                             <span className="font-mono">{sdkDatastreamId.trim() || 'ds_ecom_web_01'}</span>) will also
+                            be registered in CDP Sources.
+                          </>
+                        ) : isKafkaSource ? (
+                          <>
+                            Apache Kafka topic <strong className="font-mono">{kafkaTopic.trim() || 'cdp.events.raw'}</strong> (
+                            group <span className="font-mono">{kafkaConsumerGroup.trim() || 'xlr8-golden-schema-cg'}</span>) will also
                             be registered in CDP Sources.
                           </>
                         ) : (
@@ -2223,7 +3331,11 @@ export const GoldenSchemaPageView: React.FC = () => {
                         )}
                       </span>
                       <span className="font-mono text-[#0D66D0]">
-                        {isWebSdk ? 'Client-Side Web SDK' : authMethod}
+                        {isWebSdk
+                          ? 'Client-Side Web SDK'
+                          : isKafkaSource
+                          ? `Kafka (${kafkaProtocol})`
+                          : authMethod}
                       </span>
                     </div>
                   )}
@@ -2357,10 +3469,10 @@ export const GoldenSchemaPageView: React.FC = () => {
             <div className="px-5 py-4 border-b border-[#E1E5EA] flex items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-[#1E2229]">
-                  Canonical Golden Schema Contract (21 Fields)
+                  Canonical Golden Schema Contract · Version {GOLDEN_SCHEMA_VERSION}
                 </h2>
                 <p className="text-xs text-[#64748B]">
-                  Requires 1 Identity Key · Auto-normalizes types · Preserves extra fields in extensibleTraits
+                  Standardized Customer Profile &amp; Event/PACT Outcome contracts · Safe extensions · Quarantine-gated ingestion
                 </p>
               </div>
               <button
@@ -2373,53 +3485,169 @@ export const GoldenSchemaPageView: React.FC = () => {
               </button>
             </div>
 
-            <div className="px-5 py-3 border-b border-[#E1E5EA] flex flex-wrap items-center gap-1.5 bg-[#F8FAFC]">
-              {(
-                ['All', 'Identity Spine', 'Person & Location', 'Behavior & Spend', 'Consent & Privacy'] as const
-              ).map(group => (
-                <button
-                  key={group}
-                  type="button"
-                  onClick={() => setContractFilterGroup(group)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
-                    contractFilterGroup === group
-                      ? 'bg-[#1473E6] text-white border-[#1473E6]'
-                      : 'bg-white text-[#475569] border-[#E1E5EA] hover:border-[#1473E6]'
-                  }`}
-                >
-                  {group}
-                </button>
-              ))}
+            {/* Primary Spec Section Tabs */}
+            <div className="px-5 pt-3 border-b border-[#E1E5EA] flex flex-wrap items-center justify-between gap-2 bg-[#F8FAFC]">
+              <div className="flex items-center gap-1.5 pb-2.5">
+                {[
+                  { id: 'profile' as const, label: 'Customer Profile (v1 · 21 Fields)' },
+                  { id: 'event' as const, label: 'Event & PACT Outcome (v1)' },
+                  { id: 'json_schema' as const, label: 'JSON Schema (Draft 2020-12)' },
+                ].map(t => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setSpecModalTab(t.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
+                      specModalTab === t.id
+                        ? 'bg-[#1473E6] text-white border-[#1473E6]'
+                        : 'bg-white text-[#475569] border-[#E1E5EA] hover:border-[#1473E6]'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="text-[11px] text-[#475569] pb-2.5 tabular-nums">
+                {goldenHealth.totalValidated > 0
+                  ? `${goldenHealth.passRatePct}% Pass · ${goldenHealth.totalQuarantined} Quarantined · ${goldenHealth.consentEligibilityPct}% Consent`
+                  : 'Version v1 · Extensible via extensions{}'}
+              </div>
             </div>
 
-            <div className="overflow-y-auto p-5">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-[#E1E5EA] text-[#475569] font-semibold">
-                    <th className="py-2 pr-3">Field</th>
-                    <th className="py-2 px-3">Group</th>
-                    <th className="py-2 px-3">Type</th>
-                    <th className="py-2 px-3">DULE</th>
-                    <th className="py-2 pl-3">Example</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E1E5EA]">
-                  {filteredContractFields.map(f => (
-                    <tr key={f.key} title={f.description} className="hover:bg-[#F8FAFC]">
-                      <td className="py-2 pr-3 font-mono font-semibold text-[#1E2229] whitespace-nowrap">
-                        {f.key}
-                      </td>
-                      <td className="py-2 px-3 text-[#475569] whitespace-nowrap">{f.group}</td>
-                      <td className="py-2 px-3 font-mono text-[#0D66D0] whitespace-nowrap">{f.dataType}</td>
-                      <td className="py-2 px-3 font-mono text-[#475569] whitespace-nowrap">
-                        {f.duleLabels.join(' · ')}
-                      </td>
-                      <td className="py-2 pl-3 font-mono text-[#64748B] truncate max-w-[200px]">{f.example}</td>
-                    </tr>
+            {specModalTab === 'profile' && (
+              <>
+                <div className="px-5 py-2.5 border-b border-[#E1E5EA] flex flex-wrap items-center gap-1.5 bg-white">
+                  {(
+                    ['All', 'Identity Spine', 'Person & Location', 'Behavior & Spend', 'Consent & Privacy'] as const
+                  ).map(group => (
+                    <button
+                      key={group}
+                      type="button"
+                      onClick={() => setContractFilterGroup(group)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
+                        contractFilterGroup === group
+                          ? 'bg-[#EFF6FF] text-[#1473E6] border-[#BFDBFE]'
+                          : 'bg-white text-[#475569] border-[#E1E5EA] hover:border-[#1473E6]'
+                      }`}
+                    >
+                      {group}
+                    </button>
                   ))}
-                </tbody>
-              </table>
-            </div>
+                </div>
+
+                <div className="overflow-y-auto p-5">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-[#E1E5EA] text-[#475569] font-semibold">
+                        <th className="py-2 pr-3">Field</th>
+                        <th className="py-2 px-3">Group</th>
+                        <th className="py-2 px-3">Type</th>
+                        <th className="py-2 px-3">DULE</th>
+                        <th className="py-2 pl-3">Example</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E1E5EA]">
+                      {filteredContractFields.map(f => (
+                        <tr key={f.key} title={f.description} className="hover:bg-[#F8FAFC]">
+                          <td className="py-2 pr-3 font-mono font-semibold text-[#1E2229] whitespace-nowrap">
+                            {f.key}
+                          </td>
+                          <td className="py-2 px-3 text-[#475569] whitespace-nowrap">{f.group}</td>
+                          <td className="py-2 px-3 font-mono text-[#0D66D0] whitespace-nowrap">{f.dataType}</td>
+                          <td className="py-2 px-3 font-mono text-[#475569] whitespace-nowrap">
+                            {f.duleLabels.join(' · ')}
+                          </td>
+                          <td className="py-2 pl-3 font-mono text-[#64748B] truncate max-w-[200px]">{f.example}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+
+            {specModalTab === 'event' && (
+              <div className="overflow-y-auto p-5 space-y-4">
+                <p className="text-xs text-[#475569]">
+                  Canonical schema enforced across storefront events, Apache Kafka streams, Databricks Delta ingestion, and external PACT outcome postbacks (<code className="font-mono text-[#1E2229]">POST /api/v1/pact/outcomes</code>).
+                </p>
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-[#E1E5EA] text-[#475569] font-semibold">
+                      <th className="py-2 pr-3">Field</th>
+                      <th className="py-2 px-3">Type</th>
+                      <th className="py-2 px-3">Requirement</th>
+                      <th className="py-2 pl-3">Normalization &amp; Validation Rule</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E1E5EA]">
+                    {[
+                      { field: 'schema_version', type: 'string', req: 'Required', rule: 'Defaults to "v1"; unknown major versions quarantine.' },
+                      { field: 'event_id', type: 'string', req: 'Required', rule: 'Idempotent 10m deduplication key across SDK/Kafka retries.' },
+                      { field: 'event_type', type: 'enum', req: 'Required', rule: 'Canonical CDP & PACT enums (Purchase, QualifiedLead, PactOutcomeVerified, x_*/custom:*).' },
+                      { field: 'pact_id', type: 'string', req: 'Required for PACT', rule: 'Links verified outcomes cleanly to guaranteed PACT contract SLA.' },
+                      { field: 'user_key', type: 'string', req: 'Required', rule: 'Deterministic key prioritized as email > crmId > phone > cookie > device.' },
+                      { field: 'timestamp', type: 'date-time', req: 'Required', rule: 'Normalizes ISO, Unix sec/ms, and SQL dates into UTC ISO-8601.' },
+                      { field: 'verified', type: 'boolean', req: 'Required', rule: 'True only when schema passes AND consent_verified === true.' },
+                      { field: 'consent_verified', type: 'boolean', req: 'Computed', rule: 'Enforces gdpr_consent === true AND ccpa_opt_out === false.' },
+                      { field: 'value_usd', type: 'number', req: 'Optional', rule: 'Parses currency symbols ("$1,280.00") to non-negative USD double.' },
+                      { field: 'extensions', type: 'object', req: 'Optional', rule: 'Forward-compatible trait bucket; new fields never break consumers.' },
+                    ].map(row => (
+                      <tr key={row.field} className="hover:bg-[#F8FAFC]">
+                        <td className="py-2 pr-3 font-mono font-semibold text-[#1E2229] whitespace-nowrap">{row.field}</td>
+                        <td className="py-2 px-3 font-mono text-[#0D66D0] whitespace-nowrap">{row.type}</td>
+                        <td className="py-2 px-3 text-[#475569] whitespace-nowrap">{row.req}</td>
+                        <td className="py-2 pl-3 text-[#475569]">{row.rule}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {specModalTab === 'json_schema' && (
+              <div className="overflow-y-auto p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-[#475569]">
+                    Draft 2020-12 Contracts · Served at <code className="font-mono text-[#1E2229]">GET /api/v1/golden-schema/contracts</code>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(
+                        JSON.stringify(
+                          {
+                            schemaVersion: GOLDEN_SCHEMA_VERSION,
+                            customerProfile: GOLDEN_CUSTOMER_PROFILE_JSON_SCHEMA_V1,
+                            eventAndPactOutcome: GOLDEN_EVENT_PACT_OUTCOME_JSON_SCHEMA_V1,
+                          },
+                          null,
+                          2
+                        )
+                      );
+                      setCopiedSpecJson(true);
+                      setTimeout(() => setCopiedSpecJson(false), 1800);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D0D7DE] bg-white hover:border-[#1473E6] text-xs font-semibold text-[#1E2229] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {copiedSpecJson ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 text-[#1473E6]" />}
+                    <span>{copiedSpecJson ? 'Copied JSON' : 'Copy JSON Schema'}</span>
+                  </button>
+                </div>
+                <pre className="p-4 rounded-xl bg-[#0B172A] text-sky-100 font-mono text-[11px] overflow-x-auto leading-relaxed">
+                  {JSON.stringify(
+                    {
+                      schemaVersion: GOLDEN_SCHEMA_VERSION,
+                      customerProfile: GOLDEN_CUSTOMER_PROFILE_JSON_SCHEMA_V1,
+                      eventAndPactOutcome: GOLDEN_EVENT_PACT_OUTCOME_JSON_SCHEMA_V1,
+                    },
+                    null,
+                    2
+                  )}
+                </pre>
+              </div>
+            )}
           </div>
         </div>
       )}

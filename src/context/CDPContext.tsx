@@ -75,6 +75,11 @@ import {
 import { CUSTOMER_AVATAR_PATHS } from '../utils/avatarResolver';
 import { getDeterministicAvatarForPerson } from '../utils/avatarDirectory';
 import { deduplicateProfiles } from '../utils/profileDeduplication';
+import {
+  GOLDEN_SCHEMA_VERSION,
+  GoldenValidationHealthSnapshot,
+  PactOutcomeStats,
+} from '../schemas/goldenSchemaV1';
 
 interface IngestionResult {
   success: boolean;
@@ -258,6 +263,10 @@ interface CDPContextType {
   syncDatabricksNow: () => Promise<void>;
   streamEcommerceEvent: (payload: Record<string, any>) => Promise<any>;
   streamEvents: CDPEvent[];
+  goldenHealth: GoldenValidationHealthSnapshot;
+  pactOutcomes: Record<string, PactOutcomeStats>;
+  refreshGoldenHealth: () => Promise<void>;
+  submitPactOutcome: (payload: Record<string, any>) => Promise<any>;
 }
 
 const CDPContext = createContext<CDPContextType | undefined>(undefined);
@@ -838,6 +847,19 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [liveWebSocketPingMs, setLiveWebSocketPingMs] = useState<number>(3.2);
   const [databricksStatus, setDatabricksStatus] = useState<DatabricksConnectionStatus | null>(null);
   const [streamEvents, setStreamEvents] = useState<CDPEvent[]>([]);
+  const [goldenHealth, setGoldenHealth] = useState<GoldenValidationHealthSnapshot>({
+    schemaVersion: GOLDEN_SCHEMA_VERSION,
+    totalValidated: 0,
+    totalPassed: 0,
+    totalQuarantined: 0,
+    passRatePct: 100,
+    consentVerifiedCount: 0,
+    consentBlockedCount: 0,
+    consentEligibilityPct: 100,
+    lastValidatedAt: null,
+    recentErrors: [],
+  });
+  const [pactOutcomes, setPactOutcomes] = useState<Record<string, PactOutcomeStats>>({});
 
   const refreshDatabricksStatus = useCallback(async (): Promise<DatabricksConnectionStatus | null> => {
     try {
@@ -851,9 +873,22 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   }, []);
 
+  const refreshGoldenHealth = useCallback(async (): Promise<void> => {
+    try {
+      const res = await fetch('/api/v1/golden-schema/health');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.health) setGoldenHealth(data.health);
+      if (data?.pactOutcomes) setPactOutcomes(data.pactOutcomes);
+    } catch {
+      // ignore offline/transient fetch errors
+    }
+  }, []);
+
   useEffect(() => {
     refreshDatabricksStatus();
-  }, [refreshDatabricksStatus]);
+    refreshGoldenHealth();
+  }, [refreshDatabricksStatus, refreshGoldenHealth]);
 
   // Connect to the authoritative server-side WebSocket stream
   useEffect(() => {
@@ -902,6 +937,12 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               }
               if (data.data?.databricks) {
                 setDatabricksStatus(data.data.databricks);
+              }
+              if (data.data?.goldenHealth) {
+                setGoldenHealth(data.data.goldenHealth);
+              }
+              if (data.data?.pactOutcomes) {
+                setPactOutcomes(data.data.pactOutcomes);
               }
             } else if (data.type === 'pong') {
               if ((ws as any)._pingStart) {
@@ -1054,10 +1095,18 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               if (data.databricks) {
                 setDatabricksStatus(data.databricks);
               }
+              if (data.goldenHealth) {
+                setGoldenHealth(data.goldenHealth);
+              }
+              if (data.pactOutcomes) {
+                setPactOutcomes(data.pactOutcomes);
+              }
             } else if (data.type === 'databricks:synced') {
               if (data.status) setDatabricksStatus(data.status);
             } else if (data.type === 'dlq:new' || data.type === 'dlq:updated') {
               if (data.dlq) setDlq(data.dlq);
+              if (data.goldenHealth) setGoldenHealth(data.goldenHealth);
+              if (data.pactOutcomes) setPactOutcomes(data.pactOutcomes);
               if (data.item) {
                 addTerminalLog('error', 'DLQ-ALERT', `Caught non-conformant payload: ${data.item.errorCode}`, data.item);
               }
@@ -1070,12 +1119,16 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               if (data.data?.profiles) setProfiles(deduplicateProfiles(data.data.profiles));
               if (data.data?.dlq) setDlq(data.data.dlq);
               if (data.data?.databricks) setDatabricksStatus(data.data.databricks);
+              if (data.data?.goldenHealth) setGoldenHealth(data.data.goldenHealth);
+              if (data.data?.pactOutcomes) setPactOutcomes(data.data.pactOutcomes);
               if (Array.isArray(data.data?.streamEvents)) setStreamEvents([...data.data.streamEvents].reverse());
             } else if (data.type === 'state:clear') {
               setProfiles([]);
               setDlq([]);
               setSyncLogs([]);
               setStreamEvents([]);
+              setPactOutcomes({});
+              if (data.data?.goldenHealth) setGoldenHealth(data.data.goldenHealth);
               if (data.data?.databricks) setDatabricksStatus(data.data.databricks);
             } else if (data.type === 'live_events:reset') {
               setStreamEvents([]);
@@ -1806,6 +1859,11 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           }
         });
 
+        const incomingExtensible =
+          raw.extensible_traits && typeof raw.extensible_traits === 'object' && !Array.isArray(raw.extensible_traits)
+            ? raw.extensible_traits
+            : undefined;
+
         targetProfile = {
           ...primaryProf,
           identities: mergedIdentities,
@@ -1822,6 +1880,15 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             city: raw.city || primaryProf.attributes.city,
             country: raw.country || primaryProf.attributes.country,
             preferredCategory: raw.preferredCategory || primaryProf.attributes.preferredCategory,
+            ...((primaryProf.attributes.extensibleTraits || secondaryProf.attributes.extensibleTraits || incomingExtensible)
+              ? {
+                  extensibleTraits: {
+                    ...(secondaryProf.attributes.extensibleTraits || {}),
+                    ...(primaryProf.attributes.extensibleTraits || {}),
+                    ...(incomingExtensible || {}),
+                  },
+                }
+              : {}),
           },
         };
         workingProfiles = workingProfiles
@@ -1866,6 +1933,11 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           raw.customerTier ||
           (nextSpend > 3000 ? 'VIP' : nextSpend > 1500 ? 'Platinum' : nextSpend > 500 ? 'Gold' : existing.attributes.customerTier);
 
+        const incomingUpdateExtensible =
+          raw.extensible_traits && typeof raw.extensible_traits === 'object' && !Array.isArray(raw.extensible_traits)
+            ? raw.extensible_traits
+            : undefined;
+
         targetProfile = {
           ...existing,
           unifiedName: raw.fullName && isAnonEmail(existing.primaryEmail) ? raw.fullName : existing.unifiedName,
@@ -1883,18 +1955,26 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             purchaseCount: existing.attributes.purchaseCount + incomingPurchases,
             loyaltyPoints: existing.attributes.loyaltyPoints + incomingPoints,
             preferredCategory: raw.preferredCategory || existing.attributes.preferredCategory,
+            ...((existing.attributes.extensibleTraits || incomingUpdateExtensible)
+              ? {
+                  extensibleTraits: {
+                    ...(existing.attributes.extensibleTraits || {}),
+                    ...(incomingUpdateExtensible || {}),
+                  },
+                }
+              : {}),
           },
           consent: {
             ...existing.consent,
             gdprConsent: raw.gdpr_consent !== undefined ? Boolean(raw.gdpr_consent) : existing.consent.gdprConsent,
             ccpaOptOut: raw.ccpa_opt_out !== undefined ? Boolean(raw.ccpa_opt_out) : existing.consent.ccpaOptOut,
             marketingEmailConsent:
-              raw.marketing_email_opt_in !== undefined
-                ? Boolean(raw.marketing_email_opt_in)
+              (raw.marketing_email_consent ?? raw.marketing_email_opt_in) !== undefined
+                ? Boolean(raw.marketing_email_consent ?? raw.marketing_email_opt_in)
                 : existing.consent.marketingEmailConsent,
             thirdPartySharingConsent:
-              raw.third_party_ad_sharing !== undefined
-                ? Boolean(raw.third_party_ad_sharing)
+              (raw.third_party_sharing_consent ?? raw.third_party_ad_sharing) !== undefined
+                ? Boolean(raw.third_party_sharing_consent ?? raw.third_party_ad_sharing)
                 : existing.consent.thirdPartySharingConsent,
             lastUpdated: nowIso,
           },
@@ -1945,6 +2025,11 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         const resolvedTier =
           raw.customerTier || (incomingSpend >= 2500 ? 'VIP' : incomingSpend >= 1500 ? 'Platinum' : incomingSpend >= 700 ? 'Gold' : 'Bronze');
 
+        const incomingNewExtensible =
+          raw.extensible_traits && typeof raw.extensible_traits === 'object' && !Array.isArray(raw.extensible_traits)
+            ? raw.extensible_traits
+            : undefined;
+
         targetProfile = {
           id: newId,
           unifiedName: displayName,
@@ -1967,6 +2052,9 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             preferredCategory: raw.preferredCategory || 'Multi-Channel Retail',
             hasActiveSubscription: false,
             deviceType: deviceToken ? 'Mobile App' : 'Multi-Channel',
+            ...(incomingNewExtensible && Object.keys(incomingNewExtensible).length > 0
+              ? { extensibleTraits: { ...incomingNewExtensible } }
+              : {}),
           },
           consent: {
             gdprConsent: raw.gdpr_consent !== undefined ? Boolean(raw.gdpr_consent) : true,
@@ -3768,6 +3856,20 @@ ${isZeroCopy ? "JOIN ENTERPRISE_DW.PUBLIC.CUSTOMER_360_VIEW dw ON p.primary_emai
           return ack;
         },
         streamEvents,
+        goldenHealth,
+        pactOutcomes,
+        refreshGoldenHealth,
+        submitPactOutcome: async (payload: Record<string, any>) => {
+          const res = await fetch('/api/v1/pact/outcomes', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json();
+          if (data?.health) setGoldenHealth(data.health);
+          if (data?.pactOutcomes) setPactOutcomes(data.pactOutcomes);
+          return data;
+        },
       }}
     >
       {children}

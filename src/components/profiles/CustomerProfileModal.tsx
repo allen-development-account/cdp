@@ -242,6 +242,26 @@ export const CustomerProfileModal: React.FC<CustomerProfileModalProps> = ({
                 </div>
               </div>
 
+              {profile.attributes?.extensibleTraits &&
+                Object.keys(profile.attributes.extensibleTraits).length > 0 && (
+                  <div className="bg-white border border-[#E1E5EA] rounded-xl overflow-hidden">
+                    <div className="px-4 py-2.5 bg-[#F8FAFC] border-b border-[#E1E5EA] flex items-center justify-between">
+                      <h4 className="text-xs font-bold text-[#1E2229]">
+                        Extensible Traits ({Object.keys(profile.attributes.extensibleTraits).length})
+                      </h4>
+                      <span className="text-[11px] text-[#596780]">Schema-flex attributes</span>
+                    </div>
+                    <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-xs">
+                      {Object.entries(profile.attributes.extensibleTraits).map(([k, v]) => (
+                        <div key={k} className="flex items-center justify-between gap-2 border-b border-[#F1F5F9] pb-1">
+                          <span className="font-mono text-[#596780] truncate">{k}</span>
+                          <span className="font-semibold text-[#1E2229] truncate">{String(v ?? '—')}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
               {/* Recent Real-Time Events */}
               <div className="bg-white border border-[#E1E5EA] rounded-xl overflow-hidden">
                 <div className="px-4 py-2.5 bg-[#F8FAFC] border-b border-[#E1E5EA] flex items-center justify-between">

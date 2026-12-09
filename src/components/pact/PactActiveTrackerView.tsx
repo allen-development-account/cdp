@@ -5,16 +5,21 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Database,
   FileCheck2,
   History,
   Plus,
   Receipt,
+  Send,
   ShieldCheck,
   Target,
   TrendingUp,
 } from 'lucide-react';
+import { useCDP } from '../../context/CDPContext';
+import { PactOutcomeStats } from '../../schemas/goldenSchemaV1';
 import { PactAttainmentStatus, PactCampaignRecord } from '../../types/pact';
 
 interface PactActiveTrackerViewProps {
@@ -24,10 +29,13 @@ interface PactActiveTrackerViewProps {
   onStartNewPact: () => void;
 }
 
-function getNormalizedCampaign(c: PactCampaignRecord) {
+function getNormalizedCampaign(c: PactCampaignRecord, liveStat?: PactOutcomeStats) {
   const outcomeType = c.outcomeType ?? 'Conversion Guarantee';
   const targetVolume = c.targetVolume ?? Math.max(50, Math.round(c.conversionsCount * 1.15));
-  const actualVolume = c.actualVolume ?? c.conversionsCount;
+  const liveVerifiedCount = liveStat?.verifiedCount || 0;
+  const liveConsentRejectedCount = liveStat?.consentRejectedCount || 0;
+  const liveQuarantinedCount = liveStat?.quarantinedCount || 0;
+  const actualVolume = (c.actualVolume ?? c.conversionsCount) + liveVerifiedCount;
   const durationDays = c.durationDays ?? 30;
   const daysRemaining = c.daysRemaining ?? 12;
   const attainmentPct =
@@ -49,7 +57,17 @@ function getNormalizedCampaign(c: PactCampaignRecord) {
   const destination = c.destination ?? 'CDP Segments · Meta Ads';
   const conversionSignal = c.conversionSignal ?? 'Web SDK Purchase Event';
   const freshnessLabel = c.freshnessLabel ?? 'Synced 15m ago';
-  const consentPassRatePct = c.consentPassRatePct ?? 99.1;
+  const baseConsentPassRatePct = c.consentPassRatePct ?? 99.1;
+  const liveConsentTotal = liveVerifiedCount + liveConsentRejectedCount;
+  const consentPassRatePct =
+    liveConsentTotal > 0
+      ? Number(
+          (
+            (baseConsentPassRatePct * 100 + liveVerifiedCount * 100) /
+            (100 + liveConsentTotal)
+          ).toFixed(1)
+        )
+      : baseConsentPassRatePct;
   const eligibleProfilesActivated = c.eligibleProfilesActivated ?? 142000;
   const statusReason =
     c.statusReason ??
@@ -60,7 +78,7 @@ function getNormalizedCampaign(c: PactCampaignRecord) {
     c.guaranteeClause ??
     `Guaranteed: ${targetVolume.toLocaleString()} ${unitLabel} within ${durationDays} days. Shortfalls auto-credit at $${makeGoodRateUsd.toFixed(2)}/unit.`;
 
-  const auditEvents = c.auditEvents ?? [
+  const baseAuditEvents = c.auditEvents ?? [
     {
       id: `aud_${c.id}_1`,
       timestamp: `${c.launchedAt} 09:30`,
@@ -69,6 +87,17 @@ function getNormalizedCampaign(c: PactCampaignRecord) {
       detail: `${eligibleProfilesActivated.toLocaleString()} consent-verified profiles synced to ${destination}.`,
     },
   ];
+  const liveAuditEvents = (liveStat?.recentEvents || []).map((ev, idx) => ({
+    id: `aud_live_${ev.event_id}_${idx}`,
+    timestamp: ev.timestamp.replace('T', ' ').slice(0, 16),
+    actor: `Golden Schema ${ev.schema_version}`,
+    event:
+      ev.verification_status === 'verified'
+        ? `${ev.event_type} Verified`
+        : `${ev.event_type} Consent Blocked`,
+    detail: `user_key ${ev.user_key} · $${ev.value_usd.toFixed(2)} · consent_verified=${String(ev.consent_verified)}`,
+  }));
+  const auditEvents = [...liveAuditEvents, ...baseAuditEvents];
 
   const makeGoodLedger = c.makeGoodLedger ?? [
     {
@@ -102,6 +131,9 @@ function getNormalizedCampaign(c: PactCampaignRecord) {
     freshnessLabel,
     consentPassRatePct,
     eligibleProfilesActivated,
+    liveVerifiedCount,
+    liveConsentRejectedCount,
+    liveQuarantinedCount,
     statusReason,
     guaranteeClause,
     auditEvents,
@@ -140,11 +172,15 @@ export const PactActiveTrackerView: React.FC<PactActiveTrackerViewProps> = ({
   onSelectCampaign,
   onStartNewPact,
 }) => {
+  const { goldenHealth, pactOutcomes, submitPactOutcome } = useCDP();
   const [remedyTab, setRemedyTab] = useState<'rules' | 'audit' | 'makegood'>('rules');
+  const [showPostbackTester, setShowPostbackTester] = useState(false);
+  const [postbackLoading, setPostbackLoading] = useState<'valid' | 'invalid' | null>(null);
+  const [postbackResult, setPostbackResult] = useState<any>(null);
 
   const normalizedCampaigns = useMemo(
-    () => campaigns.map(getNormalizedCampaign),
-    [campaigns]
+    () => campaigns.map((c) => getNormalizedCampaign(c, pactOutcomes[c.id])),
+    [campaigns, pactOutcomes]
   );
 
   const selectedCampaign = useMemo(
@@ -432,6 +468,135 @@ export const PactActiveTrackerView: React.FC<PactActiveTrackerViewProps> = ({
                   </span>
                 </div>
               </div>
+
+              <div className="pt-2.5 border-t border-[#E5E9F0] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B] tabular-nums">
+                <span>
+                  Golden Schema {goldenHealth.schemaVersion} ·{' '}
+                  <strong className="text-emerald-700">{goldenHealth.passRatePct}% valid</strong> ·{' '}
+                  <strong className="text-[#1E2229]">{selectedCampaign.liveQuarantinedCount}</strong> quarantined (campaign) ·{' '}
+                  <strong className="text-[#1E2229]">{selectedCampaign.liveConsentRejectedCount}</strong> unverified-consent blocked
+                </span>
+                <span>
+                  Platform DLQ: <strong className="text-[#1E2229]">{goldenHealth.totalQuarantined}</strong> · Consent Eligible:{' '}
+                  <strong className="text-emerald-700">{goldenHealth.consentEligibilityPct}%</strong>
+                </span>
+              </div>
+            </div>
+
+            {/* Collapsible Golden Schema v1 Postback Tester */}
+            <div className="rounded-xl border border-[#E2E8F0] bg-white overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowPostbackTester((prev) => !prev)}
+                aria-expanded={showPostbackTester}
+                className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#F8FAFC] transition-colors cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-[#1E2229]">
+                    Test Golden Schema v1 Outcome Postback
+                  </div>
+                  <div className="text-[11px] text-[#64748B] mt-0.5">
+                    Verify live normalization, consent eligibility gating, and Dead-Letter Queue quarantine.
+                  </div>
+                </div>
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#1473E6] whitespace-nowrap shrink-0">
+                  <span>{showPostbackTester ? 'Hide' : 'Expand'}</span>
+                  {showPostbackTester ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                </span>
+              </button>
+
+              {showPostbackTester && (
+                <div className="px-4 pb-4 pt-3 border-t border-[#E5E9F0] bg-[#FAFBFD] space-y-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      disabled={postbackLoading !== null}
+                      onClick={async () => {
+                        setPostbackLoading('valid');
+                        try {
+                          const res = await submitPactOutcome({
+                            pact_id: selectedCampaign.id,
+                            event_type: 'PactOutcomeVerified',
+                            user_email: 'Shopper.Verified@Example.com ',
+                            timestamp: Math.floor(Date.now() / 1000),
+                            order_total: '$149.50',
+                            consent: { gdpr: true, third_party_ad_sharing: true },
+                            x_partner_channel: 'pact_demo_postback',
+                          });
+                          setPostbackResult(res);
+                        } finally {
+                          setPostbackLoading(null);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>{postbackLoading === 'valid' ? 'Sending...' : 'Send Messy Valid Postback'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={postbackLoading !== null}
+                      onClick={async () => {
+                        setPostbackLoading('invalid');
+                        try {
+                          const res = await submitPactOutcome({
+                            pact_id: selectedCampaign.id,
+                            event_type: 'INVALID_PACT_SIGNAL',
+                            timestamp: 'not-a-valid-date',
+                            order_total: -50,
+                            user_email: 'bad-email-format',
+                          });
+                          setPostbackResult(res);
+                        } finally {
+                          setPostbackLoading(null);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-rose-300 text-rose-700 hover:bg-rose-50 disabled:opacity-60 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      <span>
+                        {postbackLoading === 'invalid' ? 'Quarantining...' : 'Send Malformed Postback (Quarantine)'}
+                      </span>
+                    </button>
+                  </div>
+
+                  {postbackResult && (
+                    <div
+                      className={`rounded-lg border p-3 text-xs space-y-1.5 ${
+                        postbackResult.quarantined
+                          ? 'bg-rose-50/70 border-rose-200 text-rose-900'
+                          : 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
+                        <span>
+                          {postbackResult.quarantined
+                            ? `Quarantined to DLQ (${postbackResult.errorCode || postbackResult.dlqItem?.errorCode || 'SCHEMA_VALIDATION_FAILED'})`
+                            : `Normalized & Verified (${postbackResult.goldenEvent?.schema_version || 'v1'})`}
+                        </span>
+                        <span className="font-mono text-[11px] tabular-nums">
+                          {postbackResult.goldenEvent?.user_key || postbackResult.dlqItem?.id || ''}
+                        </span>
+                      </div>
+                      <div className="text-[11px]">
+                        {postbackResult.quarantined
+                          ? postbackResult.message || 'Invalid record isolated from PACT attainment metrics.'
+                          : `${postbackResult.goldenEvent?.event_type} · ${postbackResult.goldenEvent?.timestamp} · consent_verified=${String(postbackResult.goldenEvent?.consent_verified)}`}
+                      </div>
+                      {Array.isArray(postbackResult.validationErrors) && postbackResult.validationErrors.length > 0 && (
+                        <ul className="list-disc pl-4 text-[11px] space-y-0.5">
+                          {postbackResult.validationErrors.slice(0, 4).map((err: any, i: number) => (
+                            <li key={i}>
+                              <span className="font-mono font-semibold">{err.field}</span>: {err.message}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -638,7 +803,11 @@ export const PactActiveTrackerView: React.FC<PactActiveTrackerViewProps> = ({
           <div className="text-2xl font-extrabold text-[#1473E6] mt-1 tabular-nums">
             {kpis.avgAttainment}%
           </div>
-          <div className="text-[11px] text-[#64748B] mt-1">Across verified live signals</div>
+          <div className="text-[11px] text-[#64748B] mt-1 tabular-nums">
+            {goldenHealth.totalValidated > 0
+              ? `Schema v1: ${goldenHealth.passRatePct}% valid · ${goldenHealth.totalQuarantined} quarantined · ${goldenHealth.consentEligibilityPct}% consent-eligible`
+              : 'Across verified live signals · Schema v1 active'}
+          </div>
         </div>
 
         <div className="bg-white rounded-xl border border-[#E1E5EA] p-4 shadow-2xs">
@@ -652,11 +821,15 @@ export const PactActiveTrackerView: React.FC<PactActiveTrackerViewProps> = ({
 
       {/* Active PACT Rows */}
       <div className="bg-white rounded-2xl border border-[#E1E5EA] shadow-2xs overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-[#E5E9F0] flex items-center justify-between">
+        <div className="px-5 py-3.5 border-b border-[#E5E9F0] flex flex-wrap items-center justify-between gap-2">
           <div className="text-sm font-bold text-[#1E2229]">
             Live Guaranteed Campaigns ({normalizedCampaigns.length})
           </div>
-          <span className="text-xs text-[#64748B]">Click any PACT to inspect 2-stage funnel &amp; contract</span>
+          <span className="text-xs text-[#64748B] tabular-nums">
+            {goldenHealth.totalValidated > 0
+              ? `Schema v1: ${goldenHealth.consentEligibilityPct}% consent-eligible · ${goldenHealth.totalQuarantined} quarantined`
+              : 'Click any PACT to inspect 2-stage funnel & contract'}
+          </span>
         </div>
 
         {normalizedCampaigns.length === 0 ? (
@@ -687,9 +860,10 @@ export const PactActiveTrackerView: React.FC<PactActiveTrackerViewProps> = ({
                     <span className="text-sm font-bold text-[#1E2229]">{camp.campaignName}</span>
                     <StatusBadge status={camp.status} />
                   </div>
-                  <div className="text-xs text-[#64748B]">
+                  <div className="text-xs text-[#64748B] tabular-nums">
                     {camp.packName} · <strong className="text-[#334155]">{camp.outcomeType}</strong> ·{' '}
-                    {camp.daysRemaining}d left
+                    {camp.daysRemaining}d left · {camp.consentPassRatePct}% consent-eligible
+                    {camp.liveQuarantinedCount > 0 ? ` · ${camp.liveQuarantinedCount} quarantined` : ''}
                   </div>
                   {camp.status !== 'On Track' && (
                     <div className="text-[11px] text-amber-800 font-medium">
