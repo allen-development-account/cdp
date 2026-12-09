@@ -284,6 +284,7 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
   const { evaluatePactEligibility } = useCDP();
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [goalSubStep, setGoalSubStep] = useState<1 | 2 | 3>(1);
   const [isCompleted, setIsCompleted] = useState(false);
   const [createdCampaignId, setCreatedCampaignId] = useState<string | undefined>(undefined);
   const [showFeasibilityDrawer, setShowFeasibilityDrawer] = useState(false);
@@ -300,6 +301,7 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
   useEffect(() => {
     setIsCompleted(false);
     setStep(1);
+    setGoalSubStep(1);
     setShowFeasibilityDrawer(false);
     setShowSlaAccordion(false);
     setShowAllPacks(false);
@@ -656,6 +658,7 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
             onClick={() => {
               setIsCompleted(false);
               setStep(1);
+              setGoalSubStep(1);
             }}
             className="px-4 py-2.5 text-xs font-semibold text-[#64748B] hover:text-[#1E2229] cursor-pointer whitespace-nowrap"
           >
@@ -731,214 +734,327 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
 
       {/* FOCUSED STEP WORKSPACE */}
       <div className="bg-white rounded-2xl border border-[#E1E5EA] shadow-2xs overflow-hidden">
-        {/* ================= STEP 1: GOAL & BUDGET ================= */}
-        {step === 1 && (
-          <div>
-            <div className="bg-gradient-to-r from-[#06152B] via-[#0B2954] to-[#1259B8] px-6 sm:px-7 py-5 text-white border-b border-[#1E3A8A]/25">
-              <div className="text-xs font-bold uppercase tracking-wider text-sky-300">
-                Step 1 · Goal &amp; Budget
-              </div>
-              <h2 className="text-lg sm:text-xl font-bold text-white mt-0.5">
-                Choose your campaign goal and guaranteed outcome volume
-              </h2>
-              <p className="text-xs text-blue-100/90 mt-1">
-                Tell us your brand and target result—you only pay full price when verified outcomes deliver.
-              </p>
-            </div>
+        {/* ================= STEP 1: GOAL & BUDGET (3 FOCUSED MINI-STEPS) ================= */}
+        {step === 1 && (() => {
+          const subSteps = [
+            { num: 1 as const, label: 'Brand & Goal' },
+            { num: 2 as const, label: 'Guaranteed Outcome' },
+            { num: 3 as const, label: 'Target Volume & Budget' },
+          ];
+          const activeSub = subSteps.find((s) => s.num === goalSubStep) || subSteps[0];
+          const subPct = Math.round((goalSubStep / 3) * 100);
+          const canGoSub2 = answers.companyName.trim().length > 0 && answers.primaryGoal.length > 0;
 
-            <div className="p-6 sm:p-7 space-y-6">
-              {/* Brand & Category */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-[#0A2540] mb-1.5">
-                    Company / Brand Name <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={answers.companyName}
-                    onChange={(e) => setAnswers((p) => ({ ...p, companyName: e.target.value }))}
-                    placeholder="e.g., UrbanCart Retail"
-                    className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#CBD5E1] focus:outline-none focus:border-[#1473E6]"
-                  />
+          return (
+            <div>
+              <div className="bg-gradient-to-r from-[#06152B] via-[#0B2954] to-[#1259B8] px-6 sm:px-7 py-5 text-white border-b border-[#1E3A8A]/25">
+                <div className="text-xs font-bold uppercase tracking-wider text-sky-300">
+                  Step 1 · Goal &amp; Budget ({goalSubStep} of 3)
                 </div>
-                <div>
-                  <label className="block text-xs font-bold text-[#0A2540] mb-1.5">
-                    Business Category
-                  </label>
-                  <select
-                    value={answers.businessType}
-                    onChange={(e) => {
-                      const nextBiz = e.target.value;
-                      const rule = BUSINESS_PACK_RULES[nextBiz];
-                      const nextBest =
-                        packs.find((p) => rule?.priorityPackIds.includes(p.id)) ||
-                        packs.find((p) => rule?.categories.includes(p.category)) ||
-                        packs[0];
-                      setAnswers((p) => ({
-                        ...p,
-                        businessType: nextBiz,
-                        selectedPackId: nextBest ? nextBest.id : p.selectedPackId,
-                      }));
-                    }}
-                    className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#CBD5E1] bg-white focus:outline-none focus:border-[#1473E6]"
-                  >
-                    {BUSINESS_TYPES.map((type) => (
-                      <option key={type} value={type}>
-                        {type}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <h2 className="text-lg sm:text-xl font-bold text-white mt-0.5">
+                  {goalSubStep === 1
+                    ? 'Tell us about your brand and campaign goal'
+                    : goalSubStep === 2
+                    ? 'Select what outcome PACT guarantees for you'
+                    : 'Set your target outcome volume and campaign window'}
+                </h2>
+                <p className="text-xs text-blue-100/90 mt-1">
+                  {goalSubStep === 1
+                    ? 'We pre-rank relevant audiences and signals based on your business category.'
+                    : goalSubStep === 2
+                    ? 'You only pay full price when verified, consent-safe outcomes deliver.'
+                    : 'Adjust volume and duration—shortfalls automatically generate pro-rata credits.'}
+                </p>
               </div>
 
-              {/* Primary Goal */}
-              <div>
-                <div className="text-xs font-bold text-[#0A2540] mb-2">Primary Campaign Goal</div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {BUYER_GOALS.map((goal) => {
-                    const selected = answers.primaryGoal === goal.label;
-                    return (
+              <div className="p-6 sm:p-7 space-y-6">
+                {/* Clean Sub-step Bar */}
+                <div className="bg-[#F8FAFC] rounded-xl border border-[#E2E8F0] px-4 py-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
                       <button
-                        key={goal.label}
                         type="button"
-                        onClick={() => handleSelectGoal(goal)}
-                        className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
-                          selected
-                            ? 'bg-[#EFF6FF] border-[#1473E6] ring-1 ring-[#1473E6]/20'
-                            : 'bg-white border-[#E2E8F0] hover:border-[#94A3B8]'
-                        }`}
+                        disabled={goalSubStep === 1}
+                        onClick={() => setGoalSubStep((p) => (p > 1 ? ((p - 1) as 1 | 2 | 3) : p))}
+                        aria-label="Previous Goal step"
+                        className="w-7 h-7 rounded-lg border border-[#E2E8F0] bg-white hover:border-[#1473E6] text-[#1E2229] hover:text-[#1473E6] flex items-center justify-center transition-colors shrink-0 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className={`text-sm font-bold ${selected ? 'text-[#1473E6]' : 'text-[#1E2229]'}`}>
-                            {goal.label}
-                          </span>
-                          {selected && <CheckCircle2 className="w-4 h-4 text-[#1473E6] shrink-0" />}
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="text-xs font-semibold text-[#64748B] tabular-nums">
+                        Step 1.{goalSubStep} of 3
+                      </span>
+                      <span className="text-[#CBD5E1]" aria-hidden="true">·</span>
+                      <span className="text-sm font-bold text-[#1E2229]">{activeSub.label}</span>
+                    </div>
+                    <span className="text-xs font-semibold text-[#475569] tabular-nums">{subPct}%</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {subSteps.map((s) => (
+                      <button
+                        key={s.num}
+                        type="button"
+                        disabled={s.num > 1 && !canGoSub2}
+                        onClick={() => setGoalSubStep(s.num)}
+                        title={s.label}
+                        className={`h-1.5 rounded-full transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                          goalSubStep >= s.num ? 'bg-[#1473E6]' : 'bg-[#E2E8F0] hover:bg-[#CBD5E1]'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                {/* MINI-STEP 1.1: BRAND & CAMPAIGN GOAL */}
+                {goalSubStep === 1 && (
+                  <div className="space-y-6">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-bold text-[#0A2540] mb-1.5">
+                          Company / Brand Name <span className="text-rose-500">*</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={answers.companyName}
+                          onChange={(e) => setAnswers((p) => ({ ...p, companyName: e.target.value }))}
+                          placeholder="e.g., UrbanCart Retail"
+                          className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#CBD5E1] focus:outline-none focus:border-[#1473E6]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-[#0A2540] mb-1.5">
+                          Business Category
+                        </label>
+                        <select
+                          value={answers.businessType}
+                          onChange={(e) => {
+                            const nextBiz = e.target.value;
+                            const rule = BUSINESS_PACK_RULES[nextBiz];
+                            const nextBest =
+                              packs.find((p) => rule?.priorityPackIds.includes(p.id)) ||
+                              packs.find((p) => rule?.categories.includes(p.category)) ||
+                              packs[0];
+                            setAnswers((p) => ({
+                              ...p,
+                              businessType: nextBiz,
+                              selectedPackId: nextBest ? nextBest.id : p.selectedPackId,
+                            }));
+                          }}
+                          className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#CBD5E1] bg-white focus:outline-none focus:border-[#1473E6]"
+                        >
+                          {BUSINESS_TYPES.map((type) => (
+                            <option key={type} value={type}>
+                              {type}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-xs font-bold text-[#0A2540] mb-2.5">Primary Campaign Goal</div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        {BUYER_GOALS.map((goal) => {
+                          const selected = answers.primaryGoal === goal.label;
+                          return (
+                            <button
+                              key={goal.label}
+                              type="button"
+                              onClick={() => handleSelectGoal(goal)}
+                              className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
+                                selected
+                                  ? 'bg-[#EFF6FF] border-[#1473E6] ring-1 ring-[#1473E6]/20'
+                                  : 'bg-white border-[#E2E8F0] hover:border-[#94A3B8]'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className={`text-sm font-bold ${selected ? 'text-[#1473E6]' : 'text-[#1E2229]'}`}>
+                                  {goal.label}
+                                </span>
+                                {selected && <CheckCircle2 className="w-4 h-4 text-[#1473E6] shrink-0" />}
+                              </div>
+                              <p className="text-xs text-[#64748B] mt-1">{goal.hint}</p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-end">
+                      <button
+                        type="button"
+                        disabled={!canGoSub2}
+                        onClick={() => setGoalSubStep(2)}
+                        className="px-5 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-45 text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <span>Continue: Guaranteed Outcome</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* MINI-STEP 1.2: OUTCOME GUARANTEE TYPE */}
+                {goalSubStep === 2 && (
+                  <div className="space-y-6">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      {OUTCOME_CARDS.map((card) => {
+                        const selected = answers.outcomeType === card.type;
+                        const ratePreview =
+                          card.makeGoodPerUnit < 1
+                            ? `$${Math.round(card.makeGoodPerUnit * 1000)}/1k short`
+                            : `$${card.makeGoodPerUnit.toFixed(2)}/unit short`;
+
+                        return (
+                          <button
+                            key={card.type}
+                            type="button"
+                            onClick={() => handleSelectOutcome(card)}
+                            className={`p-5 rounded-xl border text-left transition-all flex flex-col justify-between gap-4 cursor-pointer ${
+                              selected
+                                ? 'bg-[#EFF6FF] border-[#1473E6] ring-1 ring-[#1473E6]/20'
+                                : 'bg-white border-[#E2E8F0] hover:border-[#94A3B8]'
+                            }`}
+                          >
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className={`text-sm font-bold ${selected ? 'text-[#1473E6]' : 'text-[#1E2229]'}`}>
+                                  {card.title}
+                                </span>
+                                {selected && <CheckCircle2 className="w-4 h-4 text-[#1473E6] shrink-0" />}
+                              </div>
+                              <p className="text-xs text-[#64748B] leading-relaxed">{card.subtitle}</p>
+                            </div>
+                            <div className="pt-3 border-t border-[#E2E8F0] text-[11px] font-semibold text-[#475569] tabular-nums">
+                              Make-good protection: {ratePreview}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-between">
+                      <button
+                        type="button"
+                        onClick={() => setGoalSubStep(1)}
+                        className="px-4 py-2 bg-white hover:bg-slate-100 text-[#334155] border border-[#CBD5E1] text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                        <span>Back</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setGoalSubStep(3)}
+                        className="px-5 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <span>Continue: Volume &amp; Budget</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* MINI-STEP 1.3: TARGET VOLUME, WINDOW & BUDGET */}
+                {goalSubStep === 3 && (
+                  <div className="space-y-5">
+                    <div className="rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-5 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-bold text-[#0A2540]">
+                            Guaranteed Target Volume ({outcomeConfig.title})
+                          </div>
+                          <div className="text-[11px] text-[#64748B] capitalize">{outcomeConfig.unitLabel}</div>
                         </div>
-                        <p className="text-xs text-[#64748B] mt-1">{goal.hint}</p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Outcome Guarantee Cards */}
-              <div>
-                <div className="text-xs font-bold text-[#0A2540] mb-2">Guaranteed Outcome Type</div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  {OUTCOME_CARDS.map((card) => {
-                    const selected = answers.outcomeType === card.type;
-                    return (
-                      <button
-                        key={card.type}
-                        type="button"
-                        onClick={() => handleSelectOutcome(card)}
-                        className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
-                          selected
-                            ? 'bg-[#EFF6FF] border-[#1473E6] ring-1 ring-[#1473E6]/20'
-                            : 'bg-white border-[#E2E8F0] hover:border-[#94A3B8]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className={`text-sm font-bold ${selected ? 'text-[#1473E6]' : 'text-[#1E2229]'}`}>
-                            {card.title}
-                          </span>
-                          {selected && <CheckCircle2 className="w-4 h-4 text-[#1473E6] shrink-0" />}
+                        <div className="text-2xl font-extrabold text-[#1473E6] tabular-nums">
+                          {answers.targetVolume.toLocaleString()}
                         </div>
-                        <p className="text-xs text-[#64748B] mt-1 leading-relaxed">{card.subtitle}</p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+                      </div>
 
-              {/* Target Volume & Window Slider */}
-              <div className="rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-4 space-y-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-bold text-[#0A2540]">Guaranteed Target Volume</div>
-                    <div className="text-[11px] text-[#64748B] capitalize">{outcomeConfig.unitLabel}</div>
-                  </div>
-                  <div className="text-xl font-extrabold text-[#1473E6] tabular-nums">
-                    {answers.targetVolume.toLocaleString()}
-                  </div>
-                </div>
+                      <input
+                        type="range"
+                        min={outcomeConfig.min}
+                        max={outcomeConfig.max}
+                        step={outcomeConfig.step}
+                        value={answers.targetVolume}
+                        onChange={(e) => setAnswers((p) => ({ ...p, targetVolume: Number(e.target.value) }))}
+                        className="w-full accent-[#1473E6]"
+                      />
 
-                <input
-                  type="range"
-                  min={outcomeConfig.min}
-                  max={outcomeConfig.max}
-                  step={outcomeConfig.step}
-                  value={answers.targetVolume}
-                  onChange={(e) => setAnswers((p) => ({ ...p, targetVolume: Number(e.target.value) }))}
-                  className="w-full accent-[#1473E6]"
-                />
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                        <div className="flex flex-wrap gap-1.5">
+                          {outcomeConfig.presets.map((val) => (
+                            <button
+                              key={val}
+                              type="button"
+                              onClick={() => setAnswers((p) => ({ ...p, targetVolume: val }))}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer tabular-nums ${
+                                answers.targetVolume === val
+                                  ? 'bg-[#1473E6] text-white border-[#1473E6]'
+                                  : 'bg-white text-[#475569] border-[#CBD5E1]'
+                              }`}
+                            >
+                              {val.toLocaleString()}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-semibold text-[#475569] mr-1">Window:</span>
+                          {([14, 30, 60] as const).map((days) => (
+                            <button
+                              key={days}
+                              type="button"
+                              onClick={() => setAnswers((p) => ({ ...p, durationDays: days }))}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer tabular-nums ${
+                                answers.durationDays === days
+                                  ? 'bg-[#1E2229] text-white border-[#1E2229]'
+                                  : 'bg-white text-[#475569] border-[#CBD5E1]'
+                              }`}
+                            >
+                              {days}d
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap gap-1.5">
-                    {outcomeConfig.presets.map((val) => (
+                    <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs">
+                      <div>
+                        <span className="text-[#64748B]">Estimated Budget: </span>
+                        <strong className="text-sm text-[#1E2229] tabular-nums">
+                          ${guaranteeEconomics.totalBudget.toLocaleString()}
+                        </strong>
+                        <span className="text-[#64748B] tabular-nums"> (~${guaranteeEconomics.unitCost.toFixed(2)}/outcome)</span>
+                      </div>
+                      <div className="text-emerald-700 font-semibold">
+                        Protected by automatic pro-rata make-good credits
+                      </div>
+                    </div>
+
+                    <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-between">
                       <button
-                        key={val}
                         type="button"
-                        onClick={() => setAnswers((p) => ({ ...p, targetVolume: val }))}
-                        className={`px-2.5 py-1 rounded-md text-xs font-semibold border cursor-pointer tabular-nums ${
-                          answers.targetVolume === val
-                            ? 'bg-[#1473E6] text-white border-[#1473E6]'
-                            : 'bg-white text-[#475569] border-[#CBD5E1]'
-                        }`}
+                        onClick={() => setGoalSubStep(2)}
+                        className="px-4 py-2 bg-white hover:bg-slate-100 text-[#334155] border border-[#CBD5E1] text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
                       >
-                        {val.toLocaleString()}
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                        <span>Back</span>
                       </button>
-                    ))}
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-semibold text-[#475569] mr-1">Window:</span>
-                    {([14, 30, 60] as const).map((days) => (
                       <button
-                        key={days}
                         type="button"
-                        onClick={() => setAnswers((p) => ({ ...p, durationDays: days }))}
-                        className={`px-2.5 py-1 rounded-md text-xs font-semibold border cursor-pointer tabular-nums ${
-                          answers.durationDays === days
-                            ? 'bg-[#1E2229] text-white border-[#1E2229]'
-                            : 'bg-white text-[#475569] border-[#CBD5E1]'
-                        }`}
+                        disabled={!canProceedStep1}
+                        onClick={handleGoToStep2}
+                        className="px-5 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-45 text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                       >
-                        {days}d
+                        <span>Next: Data &amp; Audience</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
                       </button>
-                    ))}
+                    </div>
                   </div>
-                </div>
-              </div>
-
-              {/* Clean Single Cost Summary Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs">
-                <div>
-                  <span className="text-[#64748B]">Estimated Budget: </span>
-                  <strong className="text-sm text-[#1E2229] tabular-nums">
-                    ${guaranteeEconomics.totalBudget.toLocaleString()}
-                  </strong>
-                  <span className="text-[#64748B] tabular-nums"> (~${guaranteeEconomics.unitCost.toFixed(2)}/outcome)</span>
-                </div>
-                <div className="text-emerald-700 font-semibold">
-                  Protected by automatic pro-rata make-good credits
-                </div>
-              </div>
-
-              <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-between">
-                <span className="text-xs font-medium text-[#64748B]">Step 1 of 3</span>
-                <button
-                  type="button"
-                  disabled={!canProceedStep1}
-                  onClick={handleGoToStep2}
-                  className="px-5 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-45 text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <span>Next: Data &amp; Audience</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
+                )}
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* ================= STEP 2: DATA & AUDIENCE ================= */}
         {step === 2 && (
@@ -1152,7 +1268,10 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
               <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-between">
                 <button
                   type="button"
-                  onClick={() => setStep(1)}
+                  onClick={() => {
+                    setGoalSubStep(3);
+                    setStep(1);
+                  }}
                   className="px-4 py-2 bg-white hover:bg-slate-100 text-[#334155] border border-[#CBD5E1] text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
