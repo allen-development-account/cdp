@@ -2,6 +2,296 @@
   "contracts": {},
   "driftFields": [
     {
+      "id": "drift_mxgh5h03_ewh4",
+      "sourceKey": "lakehouse_replay",
+      "fieldKey": "priority",
+      "sampleValue": "Medium",
+      "occurrences": 1,
+      "firstSeen": "2026-12-09T18:41:34.803Z",
+      "lastSeen": "2026-12-09T18:41:34.803Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5h03_pv9r",
+      "sourceKey": "lakehouse_replay",
+      "fieldKey": "ticketSubject",
+      "sampleValue": "Inquiry regarding subscription renewal cost",
+      "occurrences": 1,
+      "firstSeen": "2026-12-09T18:41:34.803Z",
+      "lastSeen": "2026-12-09T18:41:34.803Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gzm_o8z2",
+      "sourceKey": "lakehouse_replay",
+      "fieldKey": "screen",
+      "sampleValue": "Pricing & Cancelation FAQ",
+      "occurrences": 1,
+      "firstSeen": "2026-12-09T18:41:34.786Z",
+      "lastSeen": "2026-12-09T18:41:34.786Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gzm_d4kl",
+      "sourceKey": "lakehouse_replay",
+      "fieldKey": "appVersion",
+      "sampleValue": "4.2.1",
+      "occurrences": 1,
+      "firstSeen": "2026-12-09T18:41:34.786Z",
+      "lastSeen": "2026-12-09T18:41:34.786Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gzk_efsz",
+      "sourceKey": "lakehouse_replay",
+      "fieldKey": "pageUrl",
+      "sampleValue": "/documentation/security-keys/setup",
+      "occurrences": 3,
+      "firstSeen": "2026-12-09T18:41:34.784Z",
+      "lastSeen": "2026-12-09T18:41:34.787Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gzh_d42r",
+      "sourceKey": "lakehouse_replay",
+      "fieldKey": "orderId",
+      "sampleValue": "ORD-998214",
+      "occurrences": 2,
+      "firstSeen": "2026-12-09T18:41:34.781Z",
+      "lastSeen": "2026-12-09T18:41:34.802Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gzg_nios",
+      "sourceKey": "lakehouse_replay",
+      "fieldKey": "productSku",
+      "sampleValue": "MONITOR-4K-CALIBRATED-32IN",
+      "occurrences": 4,
+      "firstSeen": "2026-12-09T18:41:34.780Z",
+      "lastSeen": "2026-12-09T18:41:34.786Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gys_tg8m",
+      "sourceKey": "lakehouse_replay",
+      "fieldKey": "promo_badge",
+      "sampleValue": "EARLY_BIRD",
+      "occurrences": 1,
+      "firstSeen": "2026-12-09T18:41:34.756Z",
+      "lastSeen": "2026-12-09T18:41:34.756Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gyq_fayt",
+      "sourceKey": "lakehouse_replay",
+      "fieldKey": "favorite_brand",
+      "sampleValue": "XLR8 Pro",
+      "occurrences": 2,
+      "firstSeen": "2026-12-09T18:41:34.754Z",
+      "lastSeen": "2026-12-09T18:41:34.756Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gyq_xk09",
+      "sourceKey": "lakehouse_replay",
+      "fieldKey": "vip_member_mail",
+      "sampleValue": "drifted.buyer@example.com",
+      "occurrences": 2,
+      "firstSeen": "2026-12-09T18:41:34.754Z",
+      "lastSeen": "2026-12-09T18:41:34.756Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gyp_euhx",
+      "sourceKey": "pact_camp_01",
+      "fieldKey": "third_party_sharing_consent",
+      "sampleValue": "false",
+      "occurrences": 2,
+      "firstSeen": "2026-12-09T18:41:34.753Z",
+      "lastSeen": "2026-12-09T18:41:34.754Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gyp_dr3t",
+      "sourceKey": "pact_camp_01",
+      "fieldKey": "verification_status",
+      "sampleValue": "verified",
+      "occurrences": 2,
+      "firstSeen": "2026-12-09T18:41:34.753Z",
+      "lastSeen": "2026-12-09T18:41:34.754Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gyp_q01l",
+      "sourceKey": "pact_camp_01",
+      "fieldKey": "verified",
+      "sampleValue": "true",
+      "occurrences": 2,
+      "firstSeen": "2026-12-09T18:41:34.753Z",
+      "lastSeen": "2026-12-09T18:41:34.754Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gyp_cn42",
+      "sourceKey": "pact_camp_01",
+      "fieldKey": "user_key",
+      "sampleValue": "email:elena.rostova@cloudretail.io",
+      "occurrences": 2,
+      "firstSeen": "2026-12-09T18:41:34.753Z",
+      "lastSeen": "2026-12-09T18:41:34.754Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gyp_eywr",
+      "sourceKey": "pact_camp_01",
+      "fieldKey": "watermark_status",
+      "sampleValue": "late_within_window",
+      "occurrences": 2,
+      "firstSeen": "2026-12-09T18:41:34.753Z",
+      "lastSeen": "2026-12-09T18:41:34.754Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gyp_ceo5",
+      "sourceKey": "pact_camp_01",
+      "fieldKey": "is_late_arrival",
+      "sampleValue": "true",
+      "occurrences": 2,
+      "firstSeen": "2026-12-09T18:41:34.753Z",
+      "lastSeen": "2026-12-09T18:41:34.754Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gyp_3o0v",
+      "sourceKey": "pact_camp_01",
+      "fieldKey": "dedup_key",
+      "sampleValue": "dk_1io253r_htv80",
+      "occurrences": 2,
+      "firstSeen": "2026-12-09T18:41:34.753Z",
+      "lastSeen": "2026-12-09T18:41:34.754Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gyp_ycq3",
+      "sourceKey": "pact_camp_01",
+      "fieldKey": "verified_status",
+      "sampleValue": "verified",
+      "occurrences": 1,
+      "firstSeen": "2026-12-09T18:41:34.753Z",
+      "lastSeen": "2026-12-09T18:41:34.753Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gyp_cse5",
+      "sourceKey": "pact_camp_01",
+      "fieldKey": "consent_verified",
+      "sampleValue": "true",
+      "occurrences": 2,
+      "firstSeen": "2026-12-09T18:41:34.753Z",
+      "lastSeen": "2026-12-09T18:41:34.754Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gyo_1j9q",
+      "sourceKey": "lakehouse_replay",
+      "fieldKey": "third_party_sharing_consent",
+      "sampleValue": "false",
+      "occurrences": 1,
+      "firstSeen": "2026-12-09T18:41:34.752Z",
+      "lastSeen": "2026-12-09T18:41:34.752Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gyo_vee0",
+      "sourceKey": "lakehouse_replay",
+      "fieldKey": "consent_verified",
+      "sampleValue": "true",
+      "occurrences": 1,
+      "firstSeen": "2026-12-09T18:41:34.752Z",
+      "lastSeen": "2026-12-09T18:41:34.752Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gyo_q7fw",
+      "sourceKey": "lakehouse_replay",
+      "fieldKey": "verification_status",
+      "sampleValue": "verified",
+      "occurrences": 1,
+      "firstSeen": "2026-12-09T18:41:34.752Z",
+      "lastSeen": "2026-12-09T18:41:34.752Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gyo_05nh",
+      "sourceKey": "lakehouse_replay",
+      "fieldKey": "verified",
+      "sampleValue": "true",
+      "occurrences": 1,
+      "firstSeen": "2026-12-09T18:41:34.752Z",
+      "lastSeen": "2026-12-09T18:41:34.752Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gyo_lrqq",
+      "sourceKey": "lakehouse_replay",
+      "fieldKey": "user_key",
+      "sampleValue": "email:corrupt.lead@unresolved-corp.com",
+      "occurrences": 1,
+      "firstSeen": "2026-12-09T18:41:34.752Z",
+      "lastSeen": "2026-12-09T18:41:34.752Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gyo_q42q",
+      "sourceKey": "lakehouse_replay",
+      "fieldKey": "watermark_status",
+      "sampleValue": "on_time",
+      "occurrences": 1,
+      "firstSeen": "2026-12-09T18:41:34.752Z",
+      "lastSeen": "2026-12-09T18:41:34.752Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gyo_vgbs",
+      "sourceKey": "lakehouse_replay",
+      "fieldKey": "is_late_arrival",
+      "sampleValue": "false",
+      "occurrences": 1,
+      "firstSeen": "2026-12-09T18:41:34.752Z",
+      "lastSeen": "2026-12-09T18:41:34.752Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gyo_7u3c",
+      "sourceKey": "lakehouse_replay",
+      "fieldKey": "dedup_key",
+      "sampleValue": "dk_1cxhlrm_htvj5",
+      "occurrences": 1,
+      "firstSeen": "2026-12-09T18:41:34.752Z",
+      "lastSeen": "2026-12-09T18:41:34.752Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gx6_sdyb",
+      "sourceKey": "xdm_experience_event",
+      "fieldKey": "unmappedSessionKey",
+      "sampleValue": "sess_992182049",
+      "occurrences": 1,
+      "firstSeen": "2026-12-09T18:41:34.698Z",
+      "lastSeen": "2026-12-09T18:41:34.698Z",
+      "status": "UNMAPPED"
+    },
+    {
+      "id": "drift_mxgh5gx6_wfxo",
+      "sourceKey": "xdm_experience_event",
+      "fieldKey": "totalAmount",
+      "sampleValue": "1420",
+      "occurrences": 1,
+      "firstSeen": "2026-12-09T18:41:34.698Z",
+      "lastSeen": "2026-12-09T18:41:34.698Z",
+      "status": "UNMAPPED"
+    },
+    {
       "id": "drift_mxgetc5d_82kc",
       "sourceKey": "cmp_holiday_vip",
       "fieldKey": "x_partner_channel",
@@ -20,6 +310,195 @@
       "firstSeen": "2026-12-09T17:36:09.409Z",
       "lastSeen": "2026-12-09T17:36:09.438Z",
       "status": "UNMAPPED"
+    }
+  ],
+  "activeSchemaVersion": "v2",
+  "aliases": [
+    {
+      "alias": "cust_dob",
+      "canonicalField": "date_of_birth",
+      "transform": "direct_string",
+      "source": "Operator Registry",
+      "createdAt": "2026-12-09T18:41:34.698Z"
+    },
+    {
+      "alias": "dob",
+      "canonicalField": "date_of_birth",
+      "transform": "date_iso",
+      "source": "Global Standard",
+      "createdAt": "2026-11-20T00:00:00.000Z"
+    },
+    {
+      "alias": "birth_date",
+      "canonicalField": "date_of_birth",
+      "transform": "date_iso",
+      "source": "Global Standard",
+      "createdAt": "2026-11-20T00:00:00.000Z"
+    },
+    {
+      "alias": "sex",
+      "canonicalField": "gender",
+      "transform": "direct_string",
+      "source": "Global Standard",
+      "createdAt": "2026-11-20T00:00:00.000Z"
+    },
+    {
+      "alias": "loyalty_level",
+      "canonicalField": "loyalty_tier",
+      "transform": "direct_string",
+      "source": "Global Standard",
+      "createdAt": "2026-11-20T00:00:00.000Z"
+    }
+  ],
+  "promotedAttributes": [
+    {
+      "fieldName": "household_size",
+      "schemaVersion": "v2",
+      "dataType": "number",
+      "nullable": true,
+      "description": "Promoted from extension drift into Golden Schema v2.",
+      "promotedAt": "2026-12-09T18:41:18.351Z"
+    },
+    {
+      "fieldName": "date_of_birth",
+      "schemaVersion": "v1.1",
+      "dataType": "date",
+      "nullable": true,
+      "description": "Nullable customer birth date populated via CRM or verified aliases (dob, birth_date).",
+      "promotedAt": "2026-11-20T00:00:00.000Z"
+    },
+    {
+      "fieldName": "gender",
+      "schemaVersion": "v1.1",
+      "dataType": "string",
+      "nullable": true,
+      "description": "Optional self-declared gender attribute.",
+      "promotedAt": "2026-11-20T00:00:00.000Z"
+    },
+    {
+      "fieldName": "loyalty_tier",
+      "schemaVersion": "v1.1",
+      "dataType": "string",
+      "nullable": true,
+      "description": "Optional loyalty program tier synced from CRM or store app.",
+      "promotedAt": "2026-11-20T00:00:00.000Z"
+    },
+    {
+      "fieldName": "psychographics",
+      "schemaVersion": "v2",
+      "dataType": "array",
+      "nullable": true,
+      "description": "Consent-governed psychographic enrichment traits with provenance, confidence, and TTL.",
+      "promotedAt": "2026-12-09T00:00:00.000Z"
+    }
+  ],
+  "registeredTopics": [
+    {
+      "eventType": "x_vip_check",
+      "topic": "pact.outcomes.tracked",
+      "schemaVersion": "v2",
+      "verifiedForPact": true,
+      "requiredFields": [
+        "user_key",
+        "occurred_at"
+      ],
+      "description": "Registered event contract for PACT & CDP streaming",
+      "registeredAt": "2026-12-09T18:41:34.708Z"
+    },
+    {
+      "eventType": "Purchase",
+      "topic": "cdp.ecommerce.orders",
+      "schemaVersion": "v1",
+      "verifiedForPact": true,
+      "requiredFields": [
+        "user_key",
+        "occurred_at",
+        "value_usd",
+        "consent_verified"
+      ],
+      "description": "Verified e-commerce order checkout signal",
+      "registeredAt": "2026-11-01T00:00:00.000Z"
+    },
+    {
+      "eventType": "PactOutcomeVerified",
+      "topic": "pact.outcomes.tracked",
+      "schemaVersion": "v2",
+      "verifiedForPact": true,
+      "requiredFields": [
+        "user_key",
+        "pact_id",
+        "occurred_at",
+        "consent_verified"
+      ],
+      "description": "Verified PACT Reach, Action, or Conversion postback",
+      "registeredAt": "2026-11-15T00:00:00.000Z"
+    },
+    {
+      "eventType": "PactPostback",
+      "topic": "pact.outcomes.tracked",
+      "schemaVersion": "v2",
+      "verifiedForPact": true,
+      "requiredFields": [
+        "user_key",
+        "pact_id",
+        "occurred_at",
+        "consent_verified"
+      ],
+      "description": "External ad/measurement partner PACT attribution postback",
+      "registeredAt": "2026-11-15T00:00:00.000Z"
+    },
+    {
+      "eventType": "QuizCompleted",
+      "topic": "cdp.behavioral.events",
+      "schemaVersion": "v2",
+      "verifiedForPact": false,
+      "requiredFields": [
+        "user_key",
+        "occurred_at"
+      ],
+      "description": "First-party preference quiz feeding psychographic inference",
+      "registeredAt": "2026-12-01T00:00:00.000Z"
+    },
+    {
+      "eventType": "PreferenceUpdated",
+      "topic": "cdp.profile.enrichment",
+      "schemaVersion": "v2",
+      "verifiedForPact": false,
+      "requiredFields": [
+        "user_key",
+        "occurred_at",
+        "consent_verified"
+      ],
+      "description": "Customer preference center update refreshing psychographic TTL",
+      "registeredAt": "2026-12-01T00:00:00.000Z"
+    },
+    {
+      "eventType": "QualifiedLead",
+      "topic": "pact.outcomes.tracked",
+      "schemaVersion": "v2",
+      "verifiedForPact": true,
+      "requiredFields": [
+        "user_key",
+        "pact_id",
+        "occurred_at",
+        "consent_verified"
+      ],
+      "description": "Verified qualified lead outcome for Action Guarantee PACTs",
+      "registeredAt": "2026-12-01T00:00:00.000Z"
+    },
+    {
+      "eventType": "AdImpression",
+      "topic": "pact.outcomes.tracked",
+      "schemaVersion": "v2",
+      "verifiedForPact": true,
+      "requiredFields": [
+        "user_key",
+        "pact_id",
+        "occurred_at",
+        "consent_verified"
+      ],
+      "description": "Verified media reach impression for Reach Guarantee PACTs",
+      "registeredAt": "2026-12-01T00:00:00.000Z"
     }
   ]
 }

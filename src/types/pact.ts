@@ -67,6 +67,8 @@ export interface PactAudiencePack {
   price: number; // Flat dollar amount if 'Flat Fee', or dollar per 1,000 ads if 'CPM'
   privacyStatus: 'Consent Verified · Privacy-Safe';
   createdAt: string;
+  psychographicTags?: string[];
+  requiresDateOfBirth?: boolean;
 }
 
 export interface PactCampaignRecord {
@@ -106,5 +108,15 @@ export interface PactCampaignRecord {
   guaranteeClause?: string;
   auditEvents?: PactAuditEvent[];
   makeGoodLedger?: PactMakeGoodEntry[];
+  // Attribution window & PACT eligibility visibility
+  attributionState?: 'Provisional' | 'Finalized';
+  windowClosesAt?: string;
+  finalizedAt?: string;
+  lateEventsCount?: number;
+  psychographicTags?: string[];
+  requiresDateOfBirth?: boolean;
+  excludedCount?: number;
+  excludedBreakdown?: Array<{ reason: string; count: number }>;
 }
+
 

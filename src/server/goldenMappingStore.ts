@@ -1,10 +1,96 @@
-import { CDPEvent, SchemaDriftEntry, SourceMappingContract, SourceMappingRule } from '../types/cdp';
+import {
+  CDPEvent,
+  GoldenSchemaVersionTag,
+  PromotedSchemaAttribute,
+  RegisteredTopicSchema,
+  SchemaAliasRule,
+  SchemaDriftEntry,
+  SourceMappingContract,
+  SourceMappingRule,
+} from '../types/cdp';
 import { DiskStorageManager } from './storage';
 
 interface PersistedMappingState {
   contracts: Record<string, SourceMappingContract>;
   driftFields: SchemaDriftEntry[];
+  activeSchemaVersion?: GoldenSchemaVersionTag;
+  aliases?: SchemaAliasRule[];
+  promotedAttributes?: PromotedSchemaAttribute[];
+  registeredTopics?: RegisteredTopicSchema[];
 }
+
+const DEFAULT_ALIASES: SchemaAliasRule[] = [
+  { alias: 'dob', canonicalField: 'date_of_birth', transform: 'date_iso', source: 'Global Standard', createdAt: '2026-11-20T00:00:00.000Z' },
+  { alias: 'birth_date', canonicalField: 'date_of_birth', transform: 'date_iso', source: 'Global Standard', createdAt: '2026-11-20T00:00:00.000Z' },
+  { alias: 'sex', canonicalField: 'gender', transform: 'direct_string', source: 'Global Standard', createdAt: '2026-11-20T00:00:00.000Z' },
+  { alias: 'loyalty_level', canonicalField: 'loyalty_tier', transform: 'direct_string', source: 'Global Standard', createdAt: '2026-11-20T00:00:00.000Z' },
+];
+
+const DEFAULT_REGISTERED_TOPICS: RegisteredTopicSchema[] = [
+  {
+    eventType: 'Purchase',
+    topic: 'cdp.ecommerce.orders',
+    schemaVersion: 'v1',
+    verifiedForPact: true,
+    requiredFields: ['user_key', 'occurred_at', 'value_usd', 'consent_verified'],
+    description: 'Verified e-commerce order checkout signal',
+    registeredAt: '2026-11-01T00:00:00.000Z',
+  },
+  {
+    eventType: 'PactOutcomeVerified',
+    topic: 'pact.outcomes.tracked',
+    schemaVersion: 'v2',
+    verifiedForPact: true,
+    requiredFields: ['user_key', 'pact_id', 'occurred_at', 'consent_verified'],
+    description: 'Verified PACT Reach, Action, or Conversion postback',
+    registeredAt: '2026-11-15T00:00:00.000Z',
+  },
+  {
+    eventType: 'PactPostback',
+    topic: 'pact.outcomes.tracked',
+    schemaVersion: 'v2',
+    verifiedForPact: true,
+    requiredFields: ['user_key', 'pact_id', 'occurred_at', 'consent_verified'],
+    description: 'External ad/measurement partner PACT attribution postback',
+    registeredAt: '2026-11-15T00:00:00.000Z',
+  },
+  {
+    eventType: 'QuizCompleted',
+    topic: 'cdp.behavioral.events',
+    schemaVersion: 'v2',
+    verifiedForPact: false,
+    requiredFields: ['user_key', 'occurred_at'],
+    description: 'First-party preference quiz feeding psychographic inference',
+    registeredAt: '2026-12-01T00:00:00.000Z',
+  },
+  {
+    eventType: 'PreferenceUpdated',
+    topic: 'cdp.profile.enrichment',
+    schemaVersion: 'v2',
+    verifiedForPact: false,
+    requiredFields: ['user_key', 'occurred_at', 'consent_verified'],
+    description: 'Customer preference center update refreshing psychographic TTL',
+    registeredAt: '2026-12-01T00:00:00.000Z',
+  },
+  {
+    eventType: 'QualifiedLead',
+    topic: 'pact.outcomes.tracked',
+    schemaVersion: 'v2',
+    verifiedForPact: true,
+    requiredFields: ['user_key', 'pact_id', 'occurred_at', 'consent_verified'],
+    description: 'Verified qualified lead outcome for Action Guarantee PACTs',
+    registeredAt: '2026-12-01T00:00:00.000Z',
+  },
+  {
+    eventType: 'AdImpression',
+    topic: 'pact.outcomes.tracked',
+    schemaVersion: 'v2',
+    verifiedForPact: true,
+    requiredFields: ['user_key', 'pact_id', 'occurred_at', 'consent_verified'],
+    description: 'Verified media reach impression for Reach Guarantee PACTs',
+    registeredAt: '2026-12-01T00:00:00.000Z',
+  },
+];
 
 const mappingDiskStorage = new DiskStorageManager('golden-mappings.json');
 
@@ -121,6 +207,29 @@ const KNOWN_STANDARD_KEYS = new Set<string>([
   'page_name',
   'status',
   'payload',
+  'pact_id',
+  'pactId',
+  'date_of_birth',
+  'dateOfBirth',
+  'dob',
+  'birth_date',
+  'birthdate',
+  'gender',
+  'sex',
+  'loyalty_tier',
+  'loyaltyTier',
+  'loyalty_level',
+  'occurred_at',
+  'ingested_at',
+  'schema_version',
+  'schemaVersion',
+  'psychographics',
+  'interests',
+  'values',
+  'lifestyle_habits',
+  'attitudes',
+  'motivations',
+  'brand_affinities',
 ]);
 
 function normalizeSourceKey(rawKey?: string): string {
@@ -262,12 +371,57 @@ function applyNormalizedValue(
 class GoldenMappingStore {
   private contracts: Record<string, SourceMappingContract> = {};
   private driftFields: SchemaDriftEntry[] = [];
+  private activeSchemaVersion: GoldenSchemaVersionTag = 'v2';
+  private aliases: SchemaAliasRule[] = [...DEFAULT_ALIASES];
+  private promotedAttributes: PromotedSchemaAttribute[] = [
+    {
+      fieldName: 'date_of_birth',
+      schemaVersion: 'v1.1',
+      dataType: 'date',
+      nullable: true,
+      description: 'Nullable customer birth date populated via CRM or verified aliases (dob, birth_date).',
+      promotedAt: '2026-11-20T00:00:00.000Z',
+    },
+    {
+      fieldName: 'gender',
+      schemaVersion: 'v1.1',
+      dataType: 'string',
+      nullable: true,
+      description: 'Optional self-declared gender attribute.',
+      promotedAt: '2026-11-20T00:00:00.000Z',
+    },
+    {
+      fieldName: 'loyalty_tier',
+      schemaVersion: 'v1.1',
+      dataType: 'string',
+      nullable: true,
+      description: 'Optional loyalty program tier synced from CRM or store app.',
+      promotedAt: '2026-11-20T00:00:00.000Z',
+    },
+    {
+      fieldName: 'psychographics',
+      schemaVersion: 'v2',
+      dataType: 'array',
+      nullable: true,
+      description: 'Consent-governed psychographic enrichment traits with provenance, confidence, and TTL.',
+      promotedAt: '2026-12-09T00:00:00.000Z',
+    },
+  ];
+  private registeredTopics: RegisteredTopicSchema[] = [...DEFAULT_REGISTERED_TOPICS];
 
   constructor() {
     const saved = mappingDiskStorage.load<PersistedMappingState>();
     if (saved) {
       this.contracts = saved.contracts || {};
       this.driftFields = Array.isArray(saved.driftFields) ? saved.driftFields : [];
+      if (saved.activeSchemaVersion) this.activeSchemaVersion = saved.activeSchemaVersion;
+      if (Array.isArray(saved.aliases) && saved.aliases.length > 0) this.aliases = saved.aliases;
+      if (Array.isArray(saved.promotedAttributes) && saved.promotedAttributes.length > 0) {
+        this.promotedAttributes = saved.promotedAttributes;
+      }
+      if (Array.isArray(saved.registeredTopics) && saved.registeredTopics.length > 0) {
+        this.registeredTopics = saved.registeredTopics;
+      }
     }
   }
 
@@ -275,16 +429,146 @@ class GoldenMappingStore {
     mappingDiskStorage.saveImmediate({
       contracts: this.contracts,
       driftFields: this.driftFields,
+      activeSchemaVersion: this.activeSchemaVersion,
+      aliases: this.aliases,
+      promotedAttributes: this.promotedAttributes,
+      registeredTopics: this.registeredTopics,
     });
   }
 
-  public getStatus(): { contracts: SourceMappingContract[]; driftFields: SchemaDriftEntry[] } {
+  public getStatus(): {
+    contracts: SourceMappingContract[];
+    driftFields: SchemaDriftEntry[];
+    activeSchemaVersion: GoldenSchemaVersionTag;
+    aliases: SchemaAliasRule[];
+    promotedAttributes: PromotedSchemaAttribute[];
+    registeredTopics: RegisteredTopicSchema[];
+  } {
     return {
       contracts: Object.values(this.contracts).sort((a, b) =>
         b.updatedAt.localeCompare(a.updatedAt)
       ),
       driftFields: [...this.driftFields].sort((a, b) => b.lastSeen.localeCompare(a.lastSeen)),
+      activeSchemaVersion: this.activeSchemaVersion,
+      aliases: [...this.aliases],
+      promotedAttributes: [...this.promotedAttributes],
+      registeredTopics: [...this.registeredTopics],
     };
+  }
+
+  public getActiveSchemaVersion(): GoldenSchemaVersionTag {
+    return this.activeSchemaVersion;
+  }
+
+  public getCustomAliasMap(): Record<string, string> {
+    const map: Record<string, string> = {};
+    this.aliases.forEach((a) => {
+      map[a.alias] = a.canonicalField;
+      map[a.alias.toLowerCase()] = a.canonicalField;
+    });
+    return map;
+  }
+
+  public isEventVerifiedForPact(eventType: string, customExplicitFlag?: boolean): boolean {
+    if (typeof customExplicitFlag === 'boolean' && !customExplicitFlag) return false;
+    const norm = String(eventType || '').trim().toLowerCase();
+    if (!norm) return false;
+    // Reject explicitly unknown/custom x_ or custom: drift event types until registered!
+    if (norm.startsWith('x_') || norm.startsWith('custom:')) {
+      const reg = this.registeredTopics.find((t) => t.eventType.toLowerCase() === norm);
+      return Boolean(reg?.verifiedForPact);
+    }
+    const reg = this.registeredTopics.find((t) => t.eventType.toLowerCase() === norm);
+    if (reg) return reg.verifiedForPact;
+    // Core storefront/PACT canonical events remain verified
+    return ['purchase', 'pactoutcomeverified', 'pactpostback', 'qualifiedlead', 'subscriptionstarted', 'appinstall', 'storevisit', 'adimpression', 'adclick'].includes(norm);
+  }
+
+  public promoteSchemaVersion(input: {
+    targetVersion: GoldenSchemaVersionTag;
+    promoteFieldName?: string;
+    dataType?: PromotedSchemaAttribute['dataType'];
+    description?: string;
+  }) {
+    this.activeSchemaVersion = input.targetVersion;
+    if (input.promoteFieldName && input.promoteFieldName.trim()) {
+      const cleanName = input.promoteFieldName.trim();
+      const targetVer: 'v1.1' | 'v2' = input.targetVersion === 'v1' ? 'v1.1' : input.targetVersion;
+      if (!this.promotedAttributes.some((p) => p.fieldName.toLowerCase() === cleanName.toLowerCase())) {
+        this.promotedAttributes.unshift({
+          fieldName: cleanName,
+          schemaVersion: targetVer,
+          dataType: input.dataType || 'string',
+          nullable: true,
+          description: input.description || `Promoted from extension drift into Golden Schema ${targetVer}.`,
+          promotedAt: new Date().toISOString(),
+        });
+      }
+      // Mark matching drift entries as MAPPED
+      this.driftFields = this.driftFields.map((d) =>
+        d.fieldKey.toLowerCase() === cleanName.toLowerCase()
+          ? { ...d, status: 'MAPPED', mappedTarget: cleanName }
+          : d
+      );
+    }
+    this.persist();
+    return this.getStatus();
+  }
+
+  public registerAlias(input: {
+    alias: string;
+    canonicalField: string;
+    transform?: string;
+    source?: string;
+  }): SchemaAliasRule {
+    const cleanAlias = input.alias.trim();
+    const cleanTarget = input.canonicalField.trim();
+    const rule: SchemaAliasRule = {
+      alias: cleanAlias,
+      canonicalField: cleanTarget,
+      transform: input.transform || 'direct_string',
+      source: input.source || 'Operator Registry',
+      createdAt: new Date().toISOString(),
+    };
+    this.aliases = [
+      rule,
+      ...this.aliases.filter((a) => a.alias.toLowerCase() !== cleanAlias.toLowerCase()),
+    ];
+    this.driftFields = this.driftFields.map((d) =>
+      d.fieldKey.toLowerCase() === cleanAlias.toLowerCase()
+        ? { ...d, status: 'MAPPED', mappedTarget: cleanTarget }
+        : d
+    );
+    this.persist();
+    return rule;
+  }
+
+  public registerTopicSchema(input: {
+    eventType: string;
+    topic: string;
+    schemaVersion?: GoldenSchemaVersionTag;
+    verifiedForPact?: boolean;
+    requiredFields?: string[];
+    description?: string;
+  }): RegisteredTopicSchema {
+    const cleanEvent = input.eventType.trim();
+    const entry: RegisteredTopicSchema = {
+      eventType: cleanEvent,
+      topic: input.topic.trim() || 'pact.outcomes.tracked',
+      schemaVersion: input.schemaVersion || this.activeSchemaVersion,
+      verifiedForPact: Boolean(input.verifiedForPact),
+      requiredFields: Array.isArray(input.requiredFields) && input.requiredFields.length > 0
+        ? input.requiredFields
+        : ['user_key', 'occurred_at', 'consent_verified'],
+      description: input.description || `Explicitly registered event schema for ${cleanEvent}`,
+      registeredAt: new Date().toISOString(),
+    };
+    this.registeredTopics = [
+      entry,
+      ...this.registeredTopics.filter((t) => t.eventType.toLowerCase() !== cleanEvent.toLowerCase()),
+    ];
+    this.persist();
+    return entry;
   }
 
   public getContract(sourceKey: string): SourceMappingContract | undefined {
@@ -469,8 +753,19 @@ class GoldenMappingStore {
         continue;
       }
 
+      // Check global registered aliases (e.g., dob -> date_of_birth)
+      const matchedAlias = this.aliases.find((a) => a.alias.toLowerCase() === colLower);
+      if (matchedAlias) {
+        if (clonedTop[matchedAlias.canonicalField] === undefined && val !== undefined && val !== null && String(val).trim() !== '') {
+          clonedTop[matchedAlias.canonicalField] = val;
+        }
+        continue;
+      }
+
       // If not covered by a saved contract and not a known standard canonical/metadata field
+      const isPromoted = this.promotedAttributes.some((p) => p.fieldName.toLowerCase() === colLower);
       const isKnownStandard =
+        isPromoted ||
         KNOWN_STANDARD_KEYS.has(col) ||
         KNOWN_STANDARD_KEYS.has(colLower);
 

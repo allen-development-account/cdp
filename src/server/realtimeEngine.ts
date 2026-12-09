@@ -8,7 +8,8 @@ import {
   CDPEvent,
   IdentityNode,
   DeadLetterQueueItem,
-  DynamicOffer
+  DynamicOffer,
+  PsychographicTrait
 } from '../types/cdp';
 import {
   INITIAL_PROFILES,
@@ -19,16 +20,61 @@ import {
 } from '../data/seedData';
 import { diskStorage } from './storage';
 import { databricksService } from './databricksService';
+import { kafkaBroker } from './kafkaBroker';
+import { goldenMappingStore } from './goldenMappingStore';
 import { getDeterministicAvatarForPerson } from '../utils/avatarDirectory';
 import { deduplicateProfiles } from '../utils/profileDeduplication';
 import {
   GOLDEN_SCHEMA_VERSION,
   GoldenEventAndPactOutcomeV1,
+  GoldenPsychographicInput,
   GoldenValidationError,
   GoldenValidationHealthSnapshot,
   PactOutcomeStats,
   normalizeAndValidateGoldenRecord,
 } from '../schemas/goldenSchemaV1';
+
+const SOURCE_TRUST_RANK: Record<string, number> = {
+  'Salesforce CRM': 100,
+  'CRM': 100,
+  'POS Terminal': 95,
+  'PactPostback': 95,
+  'Preference Center': 90,
+  'Web SDK': 75,
+  'Mobile SDK': 75,
+  'Kafka Ingestion': 70,
+  'Webhook': 70,
+  'Snowflake Batch': 65,
+  '3P Enrichment': 50,
+};
+
+function getSourceTrustRank(source: string): number {
+  return SOURCE_TRUST_RANK[source] ?? 65;
+}
+
+export interface PactSettlementRecord {
+  pactId: string;
+  attributionState: 'Provisional' | 'Finalized';
+  windowClosesAt: string;
+  finalizedAt?: string;
+  targetVolume: number;
+  verifiedOutcomeVolume: number;
+  lateEventsCount: number;
+  shortfallUnits: number;
+  makeGoodRateUsd: number;
+  makeGoodCreditUsd: number;
+}
+
+export interface PactEligibilityEvaluation {
+  pactTopic: string;
+  totalProfilesEvaluated: number;
+  eligibleCount: number;
+  excludedCount: number;
+  consentEligiblePct: number;
+  breakdown: Array<{ reason: string; count: number }>;
+  psychographicCoverage: Array<{ tag: string; activeCount: number; expiredOrUnconsentedCount: number }>;
+  evaluatedAt: string;
+}
 
 export interface IngestResponse {
   success: boolean;
@@ -94,6 +140,8 @@ export class RealTimeCDPEngine {
   private eventCounter: number = 142850;
   private recentEventsInSec: number = 0;
   private recentEventIds: Map<string, { timestampMs: number; profileId: string }> = new Map();
+  private recentDedupKeys: Map<string, { timestampMs: number; profileId: string }> = new Map();
+  private pactSettlements: Record<string, PactSettlementRecord> = {};
 
   private goldenStats: {
     totalValidated: number;
@@ -326,7 +374,7 @@ export class RealTimeCDPEngine {
       consentTotal > 0 ? Number(((this.goldenStats.consentVerifiedCount / consentTotal) * 100).toFixed(1)) : 100;
 
     return {
-      schemaVersion: GOLDEN_SCHEMA_VERSION,
+      schemaVersion: goldenMappingStore.getActiveSchemaVersion() || GOLDEN_SCHEMA_VERSION,
       totalValidated: total,
       totalPassed: this.goldenStats.totalPassed,
       totalQuarantined: this.goldenStats.totalQuarantined,
@@ -343,6 +391,10 @@ export class RealTimeCDPEngine {
     return this.goldenStats.pactOutcomes;
   }
 
+  public getPactSettlementsSnapshot(): Record<string, PactSettlementRecord> {
+    return this.pactSettlements;
+  }
+
   private ensurePactBucket(pactId: string): PactOutcomeStats {
     if (!this.goldenStats.pactOutcomes[pactId]) {
       this.goldenStats.pactOutcomes[pactId] = {
@@ -350,12 +402,302 @@ export class RealTimeCDPEngine {
         verifiedCount: 0,
         consentRejectedCount: 0,
         quarantinedCount: 0,
+        lateWithinWindowCount: 0,
+        outsideWatermarkCount: 0,
+        unregisteredBlockedCount: 0,
         totalValueUsd: 0,
         lastVerifiedAt: null,
         recentEvents: [],
       };
     }
     return this.goldenStats.pactOutcomes[pactId];
+  }
+
+  public evaluatePactEligibility(params: {
+    packId?: string;
+    packAudienceCount?: number;
+    psychographicTags?: string[];
+    requiresDateOfBirth?: boolean;
+    minAge?: number;
+    region?: string;
+  }): PactEligibilityEvaluation {
+    const nowMs = Date.now();
+    const wantedTags = (params.psychographicTags || []).map((t) => t.trim().toLowerCase()).filter(Boolean);
+    const needDob = Boolean(params.requiresDateOfBirth || (params.minAge && params.minAge > 0));
+    const minAge = params.minAge || 21;
+
+    let eligibleLive = 0;
+    let excludedConsent = 0;
+    let excludedMissingDob = 0;
+    let excludedUnderAge = 0;
+    let excludedExpiredPsycho = 0;
+    let excludedNoPsychoMatch = 0;
+
+    const tagStats: Record<string, { activeCount: number; expiredOrUnconsentedCount: number }> = {};
+    wantedTags.forEach((tag) => {
+      tagStats[tag] = { activeCount: 0, expiredOrUnconsentedCount: 0 };
+    });
+
+    for (const prof of this.profiles) {
+      const consentOk =
+        prof.consent.gdprConsent &&
+        !prof.consent.ccpaOptOut &&
+        prof.consent.thirdPartySharingConsent;
+
+      if (!consentOk) {
+        excludedConsent += 1;
+        continue;
+      }
+
+      if (needDob) {
+        const dob = prof.attributes.dateOfBirth;
+        if (!dob) {
+          excludedMissingDob += 1;
+          continue;
+        }
+        const dobMs = Date.parse(dob);
+        if (Number.isFinite(dobMs)) {
+          const age = (nowMs - dobMs) / (365.25 * 86400000);
+          if (age < minAge) {
+            excludedUnderAge += 1;
+            continue;
+          }
+        }
+      }
+
+      if (wantedTags.length > 0) {
+        const traits = prof.attributes.psychographics || [];
+        let matchedActive = false;
+        let matchedExpiredOrUnconsented = false;
+
+        for (const tag of wantedTags) {
+          const matchingTraits = traits.filter(
+            (tr) =>
+              tr.label.toLowerCase().includes(tag) ||
+              tr.value.toLowerCase().includes(tag) ||
+              tr.traitKey.toLowerCase().includes(tag)
+          );
+          const hasActive = matchingTraits.some(
+            (tr) => tr.consentGranted && Date.parse(tr.expiresAt) > nowMs
+          );
+          const hasExpired = matchingTraits.some(
+            (tr) => !tr.consentGranted || Date.parse(tr.expiresAt) <= nowMs
+          );
+          if (hasActive) {
+            matchedActive = true;
+            tagStats[tag].activeCount += 1;
+          } else if (hasExpired) {
+            matchedExpiredOrUnconsented = true;
+            tagStats[tag].expiredOrUnconsentedCount += 1;
+          }
+        }
+
+        if (!matchedActive) {
+          if (matchedExpiredOrUnconsented) {
+            excludedExpiredPsycho += 1;
+          } else {
+            excludedNoPsychoMatch += 1;
+          }
+          continue;
+        }
+      }
+
+      eligibleLive += 1;
+    }
+
+    // Blend live CDP ratio onto pack pool when packAudienceCount is supplied for realistic scale
+    const liveTotal = this.profiles.length;
+    const basePool = params.packAudienceCount && params.packAudienceCount > 0 ? params.packAudienceCount : liveTotal;
+    const scaleFactor = liveTotal > 0 && basePool > liveTotal ? basePool / liveTotal : 1;
+
+    const scaledEligible = liveTotal > 0
+      ? Math.max(eligibleLive, Math.round(eligibleLive * scaleFactor))
+      : basePool;
+
+    const breakdown: Array<{ reason: string; count: number }> = [];
+    if (excludedMissingDob > 0) {
+      breakdown.push({
+        reason: 'Missing required date_of_birth (never fabricated)',
+        count: Math.round(excludedMissingDob * scaleFactor),
+      });
+    }
+    if (excludedUnderAge > 0) {
+      breakdown.push({
+        reason: `Below minimum verified age (${minAge}+)`,
+        count: Math.round(excludedUnderAge * scaleFactor),
+      });
+    }
+    if (excludedExpiredPsycho > 0) {
+      breakdown.push({
+        reason: 'Suppressed: Expired psychographic TTL or unconsented',
+        count: Math.round(excludedExpiredPsycho * scaleFactor),
+      });
+    }
+    if (excludedConsent > 0) {
+      breakdown.push({
+        reason: 'Excluded: Privacy opt-out / unverified consent',
+        count: Math.round(excludedConsent * scaleFactor),
+      });
+    }
+    if (excludedNoPsychoMatch > 0) {
+      breakdown.push({
+        reason: 'Does not hold active matching psychographic interest',
+        count: Math.round(excludedNoPsychoMatch * scaleFactor),
+      });
+    }
+
+    const totalExcluded = breakdown.reduce((s, b) => s + b.count, 0);
+    const totalEvaluated = Math.max(scaledEligible + totalExcluded, basePool);
+    const consentEligiblePct =
+      totalEvaluated > 0 ? Number(((scaledEligible / totalEvaluated) * 100).toFixed(1)) : 100;
+
+    // Publish eligibility evaluation snapshot into pact.audience.eligibility Kafka topic
+    try {
+      kafkaBroker.produce(
+        'pact.audience.eligibility',
+        [
+          {
+            key: params.packId || 'eligibility_eval',
+            value: {
+              schema_version: goldenMappingStore.getActiveSchemaVersion(),
+              pack_id: params.packId || 'custom_segment',
+              eligible_count: scaledEligible,
+              excluded_count: totalExcluded,
+              requires_date_of_birth: needDob,
+              psychographic_tags: wantedTags,
+              evaluated_at: new Date().toISOString(),
+            },
+          },
+        ],
+        'PACT Eligibility Engine'
+      );
+    } catch {
+      // non-fatal topic telemetry
+    }
+
+    return {
+      pactTopic: 'pact.audience.eligibility',
+      totalProfilesEvaluated: totalEvaluated,
+      eligibleCount: scaledEligible,
+      excludedCount: totalExcluded,
+      consentEligiblePct,
+      breakdown,
+      psychographicCoverage: wantedTags.map((tag) => ({
+        tag,
+        activeCount: Math.round((tagStats[tag]?.activeCount || 0) * scaleFactor),
+        expiredOrUnconsentedCount: Math.round((tagStats[tag]?.expiredOrUnconsentedCount || 0) * scaleFactor),
+      })),
+      evaluatedAt: new Date().toISOString(),
+    };
+  }
+
+  public finalizePactAttributionWindow(params: {
+    pactId: string;
+    targetVolume: number;
+    baseActualVolume: number;
+    makeGoodRateUsd: number;
+  }): PactSettlementRecord {
+    const bucket = this.ensurePactBucket(params.pactId);
+    const verifiedVolume = (params.baseActualVolume || 0) + bucket.verifiedCount;
+    const shortfallUnits = Math.max(0, (params.targetVolume || 0) - verifiedVolume);
+    const makeGoodCreditUsd = Number((shortfallUnits * (params.makeGoodRateUsd || 0)).toFixed(2));
+    const nowIso = new Date().toISOString();
+
+    const record: PactSettlementRecord = {
+      pactId: params.pactId,
+      attributionState: 'Finalized',
+      windowClosesAt: nowIso,
+      finalizedAt: nowIso,
+      targetVolume: params.targetVolume,
+      verifiedOutcomeVolume: verifiedVolume,
+      lateEventsCount: bucket.lateWithinWindowCount || 0,
+      shortfallUnits,
+      makeGoodRateUsd: params.makeGoodRateUsd,
+      makeGoodCreditUsd,
+    };
+
+    this.pactSettlements[params.pactId] = record;
+    this.persistToDisk();
+    this.broadcast({
+      type: 'pact:settled',
+      settlement: record,
+      pactSettlements: this.pactSettlements,
+    });
+    return record;
+  }
+
+  public replayFromLakehouse(params: {
+    mode: 'dlq' | 'databricks_bronze';
+    pactId?: string;
+  }): {
+    mode: 'dlq' | 'databricks_bronze';
+    attempted: number;
+    replayed: number;
+    deduplicated: number;
+    stillQuarantined: number;
+    details: string[];
+  } {
+    let attempted = 0;
+    let replayed = 0;
+    let deduplicated = 0;
+    let stillQuarantined = 0;
+    const details: string[] = [];
+
+    if (params.mode === 'dlq') {
+      const pendingItems = this.dlq.filter((d) => d.status === 'PENDING');
+      for (const item of pendingItems) {
+        if (!item.rawPayload || typeof item.rawPayload !== 'object') continue;
+        attempted += 1;
+        const applied = goldenMappingStore.applyContractAndDetectDrift(
+          item.rawPayload as Record<string, any>,
+          (item.rawPayload as any)?.pact_id || item.schemaId || 'replay',
+          (item.channel as CDPEvent['channel']) || 'Web SDK'
+        );
+        const res = this.ingestEvent(applied.transformedItem, (item.channel as CDPEvent['channel']) || 'Web SDK', item.schemaId || 'xdm_experience_event');
+        item.retryCount += 1;
+        if (res.success) {
+          item.status = 'REPLAYED';
+          item.replayedAt = new Date().toISOString();
+          if (res.deduplicated) deduplicated += 1;
+          else replayed += 1;
+          details.push(`Replayed DLQ ${item.id} -> ${res.userKey || res.profileId}`);
+        } else {
+          stillQuarantined += 1;
+          details.push(`DLQ ${item.id} still quarantined: ${res.errorCode}`);
+        }
+      }
+      this.persistToDisk();
+      this.broadcast({ type: 'dlq:updated', dlq: this.dlq, goldenHealth: this.getGoldenHealth() });
+    } else {
+      const bronzeRows = databricksService.getBronzeRows().slice(0, 25);
+      for (const row of bronzeRows) {
+        if (params.pactId && row.pact_id && row.pact_id !== params.pactId) continue;
+        attempted += 1;
+        try {
+          const parsed = JSON.parse(row.raw_payload_json || '{}');
+          const applied = goldenMappingStore.applyContractAndDetectDrift(
+            parsed,
+            row.pact_id || 'lakehouse_replay',
+            (row.channel as CDPEvent['channel']) || 'Web SDK'
+          );
+          const res = this.ingestEvent(
+            applied.transformedItem,
+            (row.channel as CDPEvent['channel']) || 'Web SDK',
+            row.pact_id ? 'golden_pact_outcome_v1' : 'xdm_experience_event'
+          );
+          if (res.success) {
+            if (res.deduplicated) deduplicated += 1;
+            else replayed += 1;
+          } else {
+            stillQuarantined += 1;
+          }
+        } catch {
+          stillQuarantined += 1;
+        }
+      }
+    }
+
+    return { mode: params.mode, attempted, replayed, deduplicated, stillQuarantined, details };
   }
 
   public getMetrics() {
@@ -384,6 +726,7 @@ export class RealTimeCDPEngine {
       metrics: this.getMetrics(),
       goldenHealth: this.getGoldenHealth(),
       pactOutcomes: this.getPactOutcomesSnapshot(),
+      pactSettlements: this.getPactSettlementsSnapshot(),
       databricks: databricksService.getStatus()
     };
   }
@@ -756,12 +1099,18 @@ export class RealTimeCDPEngine {
       }
     }
 
-    // Step 0.5: Canonical Golden Schema v1 Normalization & Validation Gate
+    // Step 0.5: Canonical Golden Schema (v1 / v1.1 / v2) Normalization, Alias & Validation Gate
     const isPactContext = schemaId === 'golden_pact_outcome_v1';
+    const registeredVerified = raw?.event_type || raw?.eventType || raw?.event_name
+      ? goldenMappingStore.isEventVerifiedForPact(String(raw.event_type || raw.eventType || raw.event_name))
+      : true;
     const validation = normalizeAndValidateGoldenRecord(raw, {
       channel: sourceChannel,
       isPactPostback: isPactContext,
       defaultConsentSource: sourceChannel,
+      defaultSchemaVersion: goldenMappingStore.getActiveSchemaVersion(),
+      customAliases: goldenMappingStore.getCustomAliasMap(),
+      unregisteredTopic: isPactContext && !registeredVerified,
     });
     const nowValidatedIso = new Date().toISOString();
     this.goldenStats.totalValidated += 1;
@@ -775,7 +1124,7 @@ export class RealTimeCDPEngine {
       const errCode = primaryErr?.code || 'SCHEMA_VALIDATION_FAILED';
       const errMsg =
         validation.quarantineReason ||
-        'Payload failed Canonical Golden Schema v1 validation. Routed to Quarantine/DLQ.';
+        'Payload failed Canonical Golden Schema validation. Routed to Quarantine/DLQ.';
 
       if (incomingPactId) {
         const pactBucket = this.ensurePactBucket(incomingPactId);
@@ -822,15 +1171,40 @@ export class RealTimeCDPEngine {
         isNew: false,
         isMerged: false,
         latencyMs: Number((performance.now() - startTime).toFixed(2)),
-        message: `Golden Schema v1 Quarantined (${errCode}): ${errMsg}`,
+        message: `Golden Schema ${validation.schemaVersion} Quarantined (${errCode}): ${errMsg}`,
         matchedIdentifiers: [],
         errorCode: errCode,
         validationErrors: validation.validationErrors,
-        schemaVersion: GOLDEN_SCHEMA_VERSION,
+        schemaVersion: validation.schemaVersion,
       };
     }
 
-    // Valid Golden Record -> merge normalized flat attributes back for downstream profile/databricks updates
+    // Step 0.7: Deterministic Composite Business Key Deduplication (handles retries missing event_id)
+    if (validation.dedupKey) {
+      const nowMs = Date.now();
+      const existingComposite = this.recentDedupKeys.get(validation.dedupKey);
+      if (existingComposite && nowMs - existingComposite.timestampMs < 10 * 60 * 1000) {
+        return {
+          success: true,
+          deduplicated: true,
+          eventId: incomingEventId || validation.event.event_id,
+          profileId: existingComposite.profileId,
+          isNew: false,
+          isMerged: false,
+          latencyMs: Number((performance.now() - startTime).toFixed(2)),
+          message: `Duplicate composite business key (${validation.dedupKey}) safely deduplicated.`,
+          matchedIdentifiers: validation.identifiersFound,
+          schemaVersion: validation.schemaVersion,
+          userKey: validation.userKey,
+        };
+      }
+      if (this.recentDedupKeys.size >= 5000) {
+        const oldestDk = this.recentDedupKeys.keys().next().value;
+        if (oldestDk) this.recentDedupKeys.delete(oldestDk);
+      }
+    }
+
+    // Valid Golden Record -> evaluate unregistered topic isolation, watermark, and consent gates
     this.goldenStats.totalPassed += 1;
     if (validation.event.consent_verified) {
       this.goldenStats.consentVerifiedCount += 1;
@@ -840,8 +1214,20 @@ export class RealTimeCDPEngine {
 
     if (validation.event.pact_id) {
       const pactBucket = this.ensurePactBucket(validation.event.pact_id);
-      if (validation.event.consent_verified && validation.event.verified) {
+      const settlement = this.pactSettlements[validation.event.pact_id];
+      const isWindowClosed = settlement?.attributionState === 'Finalized';
+
+      if (validation.event.verification_status === 'unregistered_topic') {
+        pactBucket.unregisteredBlockedCount = (pactBucket.unregisteredBlockedCount || 0) + 1;
+        pactBucket.recentEvents = [validation.event, ...pactBucket.recentEvents].slice(0, 25);
+      } else if (validation.event.watermark_status === 'outside_watermark' || isWindowClosed) {
+        pactBucket.outsideWatermarkCount = (pactBucket.outsideWatermarkCount || 0) + 1;
+        pactBucket.recentEvents = [validation.event, ...pactBucket.recentEvents].slice(0, 25);
+      } else if (validation.event.consent_verified && validation.event.verified) {
         pactBucket.verifiedCount += 1;
+        if (validation.event.watermark_status === 'late_within_window') {
+          pactBucket.lateWithinWindowCount = (pactBucket.lateWithinWindowCount || 0) + 1;
+        }
         pactBucket.totalValueUsd = Number((pactBucket.totalValueUsd + (validation.event.value_usd || 0)).toFixed(2));
         pactBucket.lastVerifiedAt = validation.event.timestamp;
         pactBucket.recentEvents = [validation.event, ...pactBucket.recentEvents].slice(0, 25);
@@ -1111,6 +1497,94 @@ export class RealTimeCDPEngine {
         raw.fullName ||
         (raw.firstName ? `${raw.firstName} ${raw.lastName || ''}`.trim() : existing.unifiedName);
 
+      const sourceRank = getSourceTrustRank(sourceChannel);
+      const existingProv = { ...(existing.attributes.attributeProvenance || {}) };
+      const applySurvivorshipField = (
+        fieldKey: 'dateOfBirth' | 'gender' | 'loyaltyTier' | 'city' | 'country',
+        incomingVal: string | null | undefined
+      ) => {
+        if (incomingVal === null || incomingVal === undefined || String(incomingVal).trim() === '') {
+          return existing.attributes[fieldKey];
+        }
+        const prevMeta = existingProv[fieldKey];
+        const prevVal = existing.attributes[fieldKey];
+        if (!prevVal || !prevMeta || sourceRank > prevMeta.trustRank || (sourceRank === prevMeta.trustRank && nowIso >= prevMeta.updatedAt)) {
+          existingProv[fieldKey] = { source: sourceChannel, updatedAt: nowIso, trustRank: sourceRank };
+          return incomingVal;
+        }
+        return prevVal;
+      };
+
+      const survivedDob = applySurvivorshipField('dateOfBirth', validation.profile.attributes.date_of_birth);
+      const survivedGender = applySurvivorshipField('gender', validation.profile.attributes.gender);
+      const survivedLoyalty = applySurvivorshipField('loyaltyTier', validation.profile.attributes.loyalty_tier);
+      const survivedCity = applySurvivorshipField('city', raw.city);
+      const survivedCountry = applySurvivorshipField('country', raw.country);
+
+      // Merge & refresh psychographic traits with TTL + consent gating
+      const existingPsycho = [...(existing.attributes.psychographics || [])];
+      const nextConsentAllowed =
+        existing.consent.gdprConsent &&
+        !existing.consent.ccpaOptOut &&
+        (typeof raw.ccpa_opt_out === 'boolean' ? !raw.ccpa_opt_out : true) &&
+        (typeof raw.gdpr_consent === 'boolean' ? raw.gdpr_consent : true);
+
+      const mapExtractedToTraits = (inputs: GoldenPsychographicInput[]): PsychographicTrait[] =>
+        inputs.map((inp, idx) => ({
+          id: `psy_${Date.now().toString(36)}_${idx}`,
+          traitKey: inp.trait_key,
+          category: inp.category,
+          label: inp.label,
+          value: inp.value,
+          source: inp.source || sourceChannel,
+          confidence: inp.confidence,
+          purpose: inp.purpose,
+          consentGranted: inp.consent_granted && nextConsentAllowed,
+          updatedAt: inp.updated_at,
+          expiresAt: inp.expires_at,
+          status: !inp.consent_granted || !nextConsentAllowed
+            ? 'Unconsented'
+            : Date.parse(inp.expires_at) <= Date.now()
+            ? 'Expired'
+            : 'Active',
+        }));
+
+      const incomingPsychoTraits = mapExtractedToTraits(validation.psychographicsExtracted);
+      const mergedPsychoMap = new Map<string, PsychographicTrait>();
+      existingPsycho.forEach((tr) => {
+        const computedStatus: PsychographicTrait['status'] = !tr.consentGranted || !nextConsentAllowed
+          ? 'Unconsented'
+          : Date.parse(tr.expiresAt) <= Date.now()
+          ? 'Expired'
+          : 'Active';
+        mergedPsychoMap.set(tr.traitKey, { ...tr, consentGranted: tr.consentGranted && nextConsentAllowed, status: computedStatus });
+      });
+      incomingPsychoTraits.forEach((tr) => {
+        mergedPsychoMap.set(tr.traitKey, tr);
+      });
+      const finalPsychoList = Array.from(mergedPsychoMap.values());
+
+      // Most-restrictive consent wins on cross-source updates
+      const mergedConsent = (typeof raw.gdpr_consent === 'boolean' || typeof raw.ccpa_opt_out === 'boolean' || typeof raw.marketing_email_consent === 'boolean' || typeof raw.third_party_sharing_consent === 'boolean')
+        ? {
+            ...existing.consent,
+            gdprConsent: typeof raw.gdpr_consent === 'boolean'
+              ? (sourceChannel === 'Preference Center' ? raw.gdpr_consent : existing.consent.gdprConsent && raw.gdpr_consent)
+              : existing.consent.gdprConsent,
+            ccpaOptOut: typeof raw.ccpa_opt_out === 'boolean'
+              ? (sourceChannel === 'Preference Center' ? raw.ccpa_opt_out : existing.consent.ccpaOptOut || raw.ccpa_opt_out)
+              : existing.consent.ccpaOptOut,
+            marketingEmailConsent: typeof raw.marketing_email_consent === 'boolean'
+              ? (sourceChannel === 'Preference Center' ? raw.marketing_email_consent : existing.consent.marketingEmailConsent && raw.marketing_email_consent)
+              : existing.consent.marketingEmailConsent,
+            thirdPartySharingConsent: typeof raw.third_party_sharing_consent === 'boolean'
+              ? (sourceChannel === 'Preference Center' ? raw.third_party_sharing_consent : existing.consent.thirdPartySharingConsent && raw.third_party_sharing_consent)
+              : existing.consent.thirdPartySharingConsent,
+            lastUpdated: nowIso,
+            consentSource: sourceChannel,
+          }
+        : existing.consent;
+
       targetProfile = {
         ...existing,
         unifiedName: resolvedExistingName,
@@ -1119,17 +1593,7 @@ export class RealTimeCDPEngine {
         avatarUrl: getDeterministicAvatarForPerson(resolvedExistingName) ?? existing.avatarUrl,
         identities: updatedIdentities,
         lastActiveAt: nowIso,
-        consent: (typeof raw.gdpr_consent === 'boolean' || typeof raw.ccpa_opt_out === 'boolean' || typeof raw.marketing_email_consent === 'boolean' || typeof raw.third_party_sharing_consent === 'boolean')
-          ? {
-              ...existing.consent,
-              ...(typeof raw.gdpr_consent === 'boolean' ? { gdprConsent: raw.gdpr_consent } : {}),
-              ...(typeof raw.ccpa_opt_out === 'boolean' ? { ccpaOptOut: raw.ccpa_opt_out } : {}),
-              ...(typeof raw.marketing_email_consent === 'boolean' ? { marketingEmailConsent: raw.marketing_email_consent } : {}),
-              ...(typeof raw.third_party_sharing_consent === 'boolean' ? { thirdPartySharingConsent: raw.third_party_sharing_consent } : {}),
-              lastUpdated: nowIso,
-              consentSource: sourceChannel
-            }
-          : existing.consent,
+        consent: mergedConsent,
         attributes: {
           ...existing.attributes,
           totalSpend: newSpend,
@@ -1139,8 +1603,13 @@ export class RealTimeCDPEngine {
           ...updatedCartAttrs,
           ...(raw.firstName ? { firstName: raw.firstName } : {}),
           ...(raw.lastName ? { lastName: raw.lastName } : {}),
-          ...(raw.city ? { city: raw.city } : {}),
-          ...(raw.country ? { country: raw.country } : {}),
+          ...(survivedCity ? { city: survivedCity } : {}),
+          ...(survivedCountry ? { country: survivedCountry } : {}),
+          dateOfBirth: survivedDob ?? null,
+          gender: survivedGender ?? null,
+          loyaltyTier: survivedLoyalty ?? null,
+          attributeProvenance: existingProv,
+          ...(finalPsychoList.length > 0 ? { psychographics: finalPsychoList } : {}),
           ...((existing.attributes.extensibleTraits || incomingUpdateExtensible)
             ? {
                 extensibleTraits: {
@@ -1206,6 +1675,38 @@ export class RealTimeCDPEngine {
           ? raw.extensible_traits
           : undefined;
 
+      const sourceRank = getSourceTrustRank(sourceChannel);
+      const newProv: NonNullable<CustomerProfile['attributes']['attributeProvenance']> = {};
+      if (validation.profile.attributes.date_of_birth) {
+        newProv.dateOfBirth = { source: sourceChannel, updatedAt: nowIso, trustRank: sourceRank };
+      }
+      if (validation.profile.attributes.gender) {
+        newProv.gender = { source: sourceChannel, updatedAt: nowIso, trustRank: sourceRank };
+      }
+      if (validation.profile.attributes.loyalty_tier) {
+        newProv.loyaltyTier = { source: sourceChannel, updatedAt: nowIso, trustRank: sourceRank };
+      }
+      if (raw.city) newProv.city = { source: sourceChannel, updatedAt: nowIso, trustRank: sourceRank };
+
+      const newPsycho: PsychographicTrait[] = validation.psychographicsExtracted.map((inp, idx) => ({
+        id: `psy_${Date.now().toString(36)}_${idx}`,
+        traitKey: inp.trait_key,
+        category: inp.category,
+        label: inp.label,
+        value: inp.value,
+        source: inp.source || sourceChannel,
+        confidence: inp.confidence,
+        purpose: inp.purpose,
+        consentGranted: inp.consent_granted,
+        updatedAt: inp.updated_at,
+        expiresAt: inp.expires_at,
+        status: !inp.consent_granted
+          ? 'Unconsented'
+          : Date.parse(inp.expires_at) <= Date.now()
+          ? 'Expired'
+          : 'Active',
+      }));
+
       targetProfile = {
         id: newId,
         unifiedName: resolvedNewName,
@@ -1217,16 +1718,20 @@ export class RealTimeCDPEngine {
         identities: newIdentities,
         identityLinks: [],
         attributes: {
-          firstName: raw.firstName || (email ? email.split('@')[0] : 'Visitor'),
-          lastName: raw.lastName || '',
-          city: raw.city || 'San Francisco',
-          state: 'CA',
-          country: raw.country || 'US',
+          ...(raw.firstName ? { firstName: raw.firstName } : {}),
+          ...(raw.lastName ? { lastName: raw.lastName } : {}),
+          ...(raw.city ? { city: raw.city } : {}),
+          ...(raw.country ? { country: raw.country } : {}),
+          dateOfBirth: validation.profile.attributes.date_of_birth,
+          gender: validation.profile.attributes.gender,
+          loyaltyTier: validation.profile.attributes.loyalty_tier,
+          attributeProvenance: newProv,
+          ...(newPsycho.length > 0 ? { psychographics: newPsycho } : {}),
           customerTier: explicitNewTier || (initialSpend >= 2500 ? 'VIP' : initialSpend >= 1000 ? 'Platinum' : initialSpend >= 500 ? 'Gold' : 'Silver'),
           totalSpend: initialSpend,
           purchaseCount: eventType === 'Purchase' ? 1 : 0,
           loyaltyPoints: 100 + Math.floor(initialSpend),
-          preferredCategory: raw.preferredCategory || raw.category || 'Cloud Hardware',
+          ...(raw.preferredCategory || raw.category ? { preferredCategory: raw.preferredCategory || raw.category } : {}),
           activeCartValue,
           cartItemsCount,
           abandonedCartCount: eventType === 'CartAbandoned' ? 1 : 0,
@@ -1342,10 +1847,59 @@ export class RealTimeCDPEngine {
       });
     }
 
-    // Step 6: Log stream event
+    // Step 6: Log stream event, record dedup key, and route across Kafka topics
     const resolvedEventId = incomingEventId || ('stream_evt_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 6));
     if (incomingEventId) {
       this.recentEventIds.set(incomingEventId, { timestampMs: Date.now(), profileId: targetProfile.id });
+    }
+    if (validation.dedupKey) {
+      this.recentDedupKeys.set(validation.dedupKey, { timestampMs: Date.now(), profileId: targetProfile.id });
+    }
+
+    try {
+      kafkaBroker.produce(
+        'cdp.raw.events',
+        [{ key: validation.userKey || targetProfile.id, value: validation.event }],
+        sourceChannel
+      );
+      if (['QuizCompleted', 'PreferenceUpdated', 'ProductView', 'AddToCart', 'Purchase', 'Search'].includes(eventType)) {
+        kafkaBroker.produce(
+          'cdp.behavioral.events',
+          [
+            {
+              key: validation.userKey || targetProfile.id,
+              value: { ...validation.event, preferred_category: targetProfile.attributes.preferredCategory },
+            },
+          ],
+          sourceChannel
+        );
+      }
+      if ((targetProfile.attributes.psychographics || []).length > 0) {
+        kafkaBroker.produce(
+          'cdp.profile.enrichment',
+          [
+            {
+              key: validation.userKey || targetProfile.id,
+              value: {
+                schema_version: validation.schemaVersion,
+                user_key: validation.userKey,
+                profile_id: targetProfile.id,
+                psychographics: targetProfile.attributes.psychographics,
+              },
+            },
+          ],
+          sourceChannel
+        );
+      }
+      if (validation.event.pact_id) {
+        kafkaBroker.produce(
+          'pact.outcomes.tracked',
+          [{ key: validation.event.pact_id, value: validation.event }],
+          sourceChannel
+        );
+      }
+    } catch {
+      // non-fatal broker telemetry
     }
 
     const newStreamEvent: CDPEvent = {
@@ -1390,6 +1944,7 @@ export class RealTimeCDPEngine {
       metrics: this.getMetrics(),
       goldenHealth: this.getGoldenHealth(),
       pactOutcomes: this.getPactOutcomesSnapshot(),
+      pactSettlements: this.getPactSettlementsSnapshot(),
       databricks: databricksStatus
     });
 
@@ -1403,7 +1958,7 @@ export class RealTimeCDPEngine {
       latencyMs,
       message: isMerged ? `Identity Collision Resolved: 2 profiles merged into ${targetProfile.id}` : (isNew ? `New unified profile created: ${targetProfile.id}` : `Profile ${targetProfile.id} updated`),
       matchedIdentifiers,
-      schemaVersion: GOLDEN_SCHEMA_VERSION,
+      schemaVersion: validation.schemaVersion,
       userKey: validation.userKey,
       consentVerified: validation.event.consent_verified,
       goldenEvent: validation.event,

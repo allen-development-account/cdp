@@ -35,7 +35,11 @@ import {
   AuditLogEntry,
   DeadLetterQueueItem,
   DatabricksConnectionStatus,
-  DatabricksQueryResult
+  DatabricksQueryResult,
+  GoldenSchemaVersionTag,
+  SchemaAliasRule,
+  PromotedSchemaAttribute,
+  RegisteredTopicSchema
 } from '../types/cdp';
 import {
   INITIAL_SCHEMAS,
@@ -77,9 +81,43 @@ import { getDeterministicAvatarForPerson } from '../utils/avatarDirectory';
 import { deduplicateProfiles } from '../utils/profileDeduplication';
 import {
   GOLDEN_SCHEMA_VERSION,
+  GOLDEN_SCHEMA_VERSIONS_METADATA,
+  GoldenSchemaVersionMetadata,
   GoldenValidationHealthSnapshot,
   PactOutcomeStats,
 } from '../schemas/goldenSchemaV1';
+
+export interface PactSettlementState {
+  pactId: string;
+  attributionState: 'Provisional' | 'Finalized';
+  windowClosesAt: string;
+  finalizedAt?: string;
+  targetVolume: number;
+  verifiedOutcomeVolume: number;
+  lateEventsCount: number;
+  shortfallUnits: number;
+  makeGoodRateUsd: number;
+  makeGoodCreditUsd: number;
+}
+
+export interface PactEligibilityReport {
+  pactTopic: string;
+  totalProfilesEvaluated: number;
+  eligibleCount: number;
+  excludedCount: number;
+  consentEligiblePct: number;
+  breakdown: Array<{ reason: string; count: number }>;
+  psychographicCoverage: Array<{ tag: string; activeCount: number; expiredOrUnconsentedCount: number }>;
+  evaluatedAt: string;
+}
+
+export interface SchemaEvolutionState {
+  activeSchemaVersion: GoldenSchemaVersionTag;
+  versionsMetadata: GoldenSchemaVersionMetadata[];
+  aliases: SchemaAliasRule[];
+  promotedAttributes: PromotedSchemaAttribute[];
+  registeredTopics: RegisteredTopicSchema[];
+}
 
 interface IngestionResult {
   success: boolean;
@@ -265,8 +303,57 @@ interface CDPContextType {
   streamEvents: CDPEvent[];
   goldenHealth: GoldenValidationHealthSnapshot;
   pactOutcomes: Record<string, PactOutcomeStats>;
+  pactSettlements: Record<string, PactSettlementState>;
+  schemaEvolution: SchemaEvolutionState;
   refreshGoldenHealth: () => Promise<void>;
+  refreshSchemaContracts: () => Promise<void>;
   submitPactOutcome: (payload: Record<string, any>) => Promise<any>;
+  promoteSchemaVersion: (params: {
+    targetVersion: GoldenSchemaVersionTag;
+    fieldName?: string;
+    dataType?: 'string' | 'number' | 'boolean' | 'date' | 'array';
+    nullable?: boolean;
+    description?: string;
+  }) => Promise<any>;
+  registerSchemaAlias: (params: {
+    alias: string;
+    canonicalField: string;
+    transform?: string;
+    source?: string;
+    replayDlq?: boolean;
+  }) => Promise<any>;
+  registerTopicSchema: (params: {
+    eventType: string;
+    topic: string;
+    schemaVersion?: GoldenSchemaVersionTag;
+    verifiedForPact?: boolean;
+    requiredFields?: string[];
+    description?: string;
+  }) => Promise<any>;
+  evaluatePactEligibility: (params: {
+    packId?: string;
+    packAudienceCount?: number;
+    requiresDateOfBirth?: boolean;
+    minAge?: number;
+    psychographicTags?: string[];
+  }) => Promise<PactEligibilityReport>;
+  simulateLatePactEvent: (params: {
+    pactId: string;
+    eventType?: string;
+    delayMinutes?: number;
+    email?: string;
+    amount?: number;
+  }) => Promise<any>;
+  finalizePactWindow: (params: {
+    pactId: string;
+    targetVolume: number;
+    baseActualVolume: number;
+    makeGoodRateUsd: number;
+  }) => Promise<any>;
+  replayFromLakehouse: (params: {
+    mode: 'dlq' | 'databricks_bronze';
+    pactId?: string;
+  }) => Promise<any>;
 }
 
 const CDPContext = createContext<CDPContextType | undefined>(undefined);
@@ -450,7 +537,10 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         'schemas',
         'golden_schema',
         'ecommerce_store',
-        'databricks_warehouse'
+        'databricks_warehouse',
+        'pact',
+        'identities',
+        'governance'
       ];
       setActiveTab(prev => (minimalAllowedTabs.includes(prev) ? prev : 'home'));
     }
@@ -860,6 +950,14 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     recentErrors: [],
   });
   const [pactOutcomes, setPactOutcomes] = useState<Record<string, PactOutcomeStats>>({});
+  const [pactSettlements, setPactSettlements] = useState<Record<string, PactSettlementState>>({});
+  const [schemaEvolution, setSchemaEvolution] = useState<SchemaEvolutionState>({
+    activeSchemaVersion: 'v2',
+    versionsMetadata: GOLDEN_SCHEMA_VERSIONS_METADATA,
+    aliases: [],
+    promotedAttributes: [],
+    registeredTopics: [],
+  });
 
   const refreshDatabricksStatus = useCallback(async (): Promise<DatabricksConnectionStatus | null> => {
     try {
@@ -880,15 +978,35 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const data = await res.json();
       if (data?.health) setGoldenHealth(data.health);
       if (data?.pactOutcomes) setPactOutcomes(data.pactOutcomes);
+      if (data?.pactSettlements) setPactSettlements(data.pactSettlements);
     } catch {
       // ignore offline/transient fetch errors
+    }
+  }, []);
+
+  const refreshSchemaContracts = useCallback(async (): Promise<void> => {
+    try {
+      const res = await fetch('/api/v1/golden-schema/contracts');
+      if (!res.ok) return;
+      const data = await res.json();
+      setSchemaEvolution((prev) => ({
+        activeSchemaVersion: data.activeSchemaVersion || prev.activeSchemaVersion,
+        versionsMetadata: Array.isArray(data.versionsMetadata) ? data.versionsMetadata : prev.versionsMetadata,
+        aliases: Array.isArray(data.aliases) ? data.aliases : prev.aliases,
+        promotedAttributes: Array.isArray(data.promotedAttributes) ? data.promotedAttributes : prev.promotedAttributes,
+        registeredTopics: Array.isArray(data.registeredTopics) ? data.registeredTopics : prev.registeredTopics,
+      }));
+      if (data?.health) setGoldenHealth(data.health);
+    } catch {
+      // ignore
     }
   }, []);
 
   useEffect(() => {
     refreshDatabricksStatus();
     refreshGoldenHealth();
-  }, [refreshDatabricksStatus, refreshGoldenHealth]);
+    refreshSchemaContracts();
+  }, [refreshDatabricksStatus, refreshGoldenHealth, refreshSchemaContracts]);
 
   // Connect to the authoritative server-side WebSocket stream
   useEffect(() => {
@@ -943,6 +1061,9 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               }
               if (data.data?.pactOutcomes) {
                 setPactOutcomes(data.data.pactOutcomes);
+              }
+              if (data.data?.pactSettlements) {
+                setPactSettlements(data.data.pactSettlements);
               }
             } else if (data.type === 'pong') {
               if ((ws as any)._pingStart) {
@@ -1101,6 +1222,19 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               if (data.pactOutcomes) {
                 setPactOutcomes(data.pactOutcomes);
               }
+              if (data.pactSettlements) {
+                setPactSettlements(data.pactSettlements);
+              }
+            } else if (data.type === 'schema:evolved') {
+              setSchemaEvolution((prev) => ({
+                ...prev,
+                activeSchemaVersion: data.activeSchemaVersion || prev.activeSchemaVersion,
+                aliases: Array.isArray(data.aliases) ? data.aliases : prev.aliases,
+                promotedAttributes: Array.isArray(data.promotedAttributes) ? data.promotedAttributes : prev.promotedAttributes,
+                registeredTopics: Array.isArray(data.registeredTopics) ? data.registeredTopics : prev.registeredTopics,
+              }));
+            } else if (data.type === 'pact:settled') {
+              if (data.pactSettlements) setPactSettlements(data.pactSettlements);
             } else if (data.type === 'databricks:synced') {
               if (data.status) setDatabricksStatus(data.status);
             } else if (data.type === 'dlq:new' || data.type === 'dlq:updated') {
@@ -1121,6 +1255,7 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               if (data.data?.databricks) setDatabricksStatus(data.data.databricks);
               if (data.data?.goldenHealth) setGoldenHealth(data.data.goldenHealth);
               if (data.data?.pactOutcomes) setPactOutcomes(data.data.pactOutcomes);
+              if (data.data?.pactSettlements) setPactSettlements(data.data.pactSettlements);
               if (Array.isArray(data.data?.streamEvents)) setStreamEvents([...data.data.streamEvents].reverse());
             } else if (data.type === 'state:clear') {
               setProfiles([]);
@@ -1128,6 +1263,7 @@ export const CDPProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               setSyncLogs([]);
               setStreamEvents([]);
               setPactOutcomes({});
+              setPactSettlements({});
               if (data.data?.goldenHealth) setGoldenHealth(data.data.goldenHealth);
               if (data.data?.databricks) setDatabricksStatus(data.data.databricks);
             } else if (data.type === 'live_events:reset') {
@@ -3858,7 +3994,10 @@ ${isZeroCopy ? "JOIN ENTERPRISE_DW.PUBLIC.CUSTOMER_360_VIEW dw ON p.primary_emai
         streamEvents,
         goldenHealth,
         pactOutcomes,
+        pactSettlements,
+        schemaEvolution,
         refreshGoldenHealth,
+        refreshSchemaContracts,
         submitPactOutcome: async (payload: Record<string, any>) => {
           const res = await fetch('/api/v1/pact/outcomes', {
             method: 'POST',
@@ -3868,6 +4007,133 @@ ${isZeroCopy ? "JOIN ENTERPRISE_DW.PUBLIC.CUSTOMER_360_VIEW dw ON p.primary_emai
           const data = await res.json();
           if (data?.health) setGoldenHealth(data.health);
           if (data?.pactOutcomes) setPactOutcomes(data.pactOutcomes);
+          if (data?.pactSettlements) setPactSettlements(data.pactSettlements);
+          return data;
+        },
+        promoteSchemaVersion: async (params) => {
+          const res = await fetch('/api/v1/golden-schema/promote', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(params)
+          });
+          const data = await res.json();
+          if (data?.activeSchemaVersion) {
+            setSchemaEvolution(prev => ({
+              activeSchemaVersion: data.activeSchemaVersion,
+              versionsMetadata: data.versionsMetadata || prev.versionsMetadata,
+              aliases: data.aliases || prev.aliases,
+              promotedAttributes: data.promotedAttributes || prev.promotedAttributes,
+              registeredTopics: data.registeredTopics || prev.registeredTopics,
+            }));
+          }
+          addTerminalLog('success', 'SCHEMA-EVOLVE', `Golden Schema promoted to ${params.targetVersion}${params.fieldName ? ` (+${params.fieldName})` : ''}`);
+          addAuditLog({
+            userId: 'usr_data_architect_01',
+            userName: 'Elena Rostova (Lead Data Architect)',
+            userRole: 'Data Architect',
+            category: 'Schema & Ingestion',
+            action: `Promoted Golden Schema to ${params.targetVersion}`,
+            targetEntity: params.fieldName ? `Field: ${params.fieldName}` : `Version ${params.targetVersion}`,
+            status: 'SUCCESS',
+            ipAddress: '10.0.4.12',
+            client: 'XLR8 Schema Governance',
+            summary: `Backward-compatible Golden Schema transition to ${params.targetVersion}.`,
+            complianceFlags: ['Zero-Downtime Schema Evolution'],
+          });
+          return data;
+        },
+        registerSchemaAlias: async (params) => {
+          const res = await fetch('/api/v1/golden-schema/aliases', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(params)
+          });
+          const data = await res.json();
+          if (data?.aliases) {
+            setSchemaEvolution(prev => ({
+              ...prev,
+              aliases: data.aliases,
+              activeSchemaVersion: data.activeSchemaVersion || prev.activeSchemaVersion,
+            }));
+          }
+          await refreshGoldenHealth();
+          addTerminalLog('success', 'SCHEMA-ALIAS', `Registered alias ${params.alias} -> ${params.canonicalField}`);
+          return data;
+        },
+        registerTopicSchema: async (params) => {
+          const res = await fetch('/api/v1/golden-schema/topics', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(params)
+          });
+          const data = await res.json();
+          if (data?.registeredTopics) {
+            setSchemaEvolution(prev => ({
+              ...prev,
+              registeredTopics: data.registeredTopics,
+            }));
+          }
+          addTerminalLog('success', 'TOPIC-REGISTRY', `Registered event "${params.eventType}" on ${params.topic}`);
+          return data;
+        },
+        evaluatePactEligibility: async (params) => {
+          const res = await fetch('/api/v1/pact/eligibility', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(params)
+          });
+          const data = await res.json();
+          return data as PactEligibilityReport;
+        },
+        simulateLatePactEvent: async (params) => {
+          const res = await fetch('/api/v1/pact/simulate-late-event', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(params)
+          });
+          const data = await res.json();
+          if (data?.health) setGoldenHealth(data.health);
+          if (data?.pactOutcomes) setPactOutcomes(data.pactOutcomes);
+          if (data?.pactSettlements) setPactSettlements(data.pactSettlements);
+          addTerminalLog('info', 'PACT-WATERMARK', `Simulated late-arriving event for ${params.pactId}`);
+          return data;
+        },
+        finalizePactWindow: async (params) => {
+          const res = await fetch('/api/v1/pact/finalize-window', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(params)
+          });
+          const data = await res.json();
+          if (data?.pactSettlements) setPactSettlements(data.pactSettlements);
+          if (data?.pactOutcomes) setPactOutcomes(data.pactOutcomes);
+          addTerminalLog('success', 'PACT-SETTLEMENT', `Attribution window finalized for ${params.pactId}`);
+          return data;
+        },
+        replayFromLakehouse: async (params) => {
+          const res = await fetch('/api/v1/lakehouse/replay', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(params)
+          });
+          const data = await res.json();
+          if (data?.health) setGoldenHealth(data.health);
+          if (data?.pactOutcomes) setPactOutcomes(data.pactOutcomes);
+          if (data?.databricks) setDatabricksStatus(data.databricks);
+          addTerminalLog('success', 'LAKEHOUSE-REPLAY', `Safe idempotent replay (${params.mode}): ${data.replayed || 0} replayed, ${data.deduplicated || 0} deduplicated`);
+          addAuditLog({
+            userId: 'usr_data_architect_01',
+            userName: 'Elena Rostova (Lead Data Architect)',
+            userRole: 'Data Architect',
+            category: 'Schema & Ingestion',
+            action: `Idempotent Replay (${params.mode})`,
+            targetEntity: params.pactId || 'Delta Lakehouse / Quarantine',
+            status: 'SUCCESS',
+            ipAddress: '10.0.4.12',
+            client: 'XLR8 Delta Lakehouse Replay',
+            summary: `Replayed ${data.replayed || 0} records safely with ${data.deduplicated || 0} duplicate suppressions.`,
+            complianceFlags: ['Idempotent Replay', 'DULE Verified'],
+          });
           return data;
         },
       }}

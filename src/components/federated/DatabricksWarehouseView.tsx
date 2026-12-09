@@ -77,6 +77,7 @@ export const DatabricksWarehouseView: React.FC = () => {
     disconnectDatabricks,
     runDatabricksSql,
     syncDatabricksNow,
+    replayFromLakehouse,
     setActiveTab
   } = useCDP();
 
@@ -89,6 +90,14 @@ export const DatabricksWarehouseView: React.FC = () => {
   const [queryResult, setQueryResult] = useState<DatabricksQueryResult | null>(null);
   const [isRunningSql, setIsRunningSql] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [isReplaying, setIsReplaying] = useState<'dlq' | 'databricks_bronze' | null>(null);
+  const [replaySummary, setReplaySummary] = useState<{
+    mode: 'dlq' | 'databricks_bronze';
+    attempted: number;
+    replayed: number;
+    deduplicated: number;
+    stillQuarantined: number;
+  } | null>(null);
   const [selectedTableName, setSelectedTableName] = useState<string>('bronze_ecommerce_events');
   const [isSqlTooltipOpen, setIsSqlTooltipOpen] = useState(false);
 
@@ -131,6 +140,23 @@ export const DatabricksWarehouseView: React.FC = () => {
       await refreshDatabricksStatus();
     } finally {
       setIsSyncing(false);
+    }
+  };
+
+  const handleSafeReplay = async (mode: 'dlq' | 'databricks_bronze') => {
+    setIsReplaying(mode);
+    try {
+      const res = await replayFromLakehouse({ mode });
+      setReplaySummary({
+        mode,
+        attempted: res.attempted,
+        replayed: res.replayed,
+        deduplicated: res.deduplicated,
+        stillQuarantined: res.stillQuarantined,
+      });
+      await refreshDatabricksStatus();
+    } finally {
+      setIsReplaying(null);
     }
   };
 
@@ -386,7 +412,7 @@ export const DatabricksWarehouseView: React.FC = () => {
           </div>
 
           {/* Live Events Logged to Real-Time CDP */}
-          <LiveEventsFeedCard />
+          <LiveEventsFeedCard hideSummaryStrip />
 
           {/* What would you like to do? — Collapsed-by-Default Accordion */}
           <div className="bg-white rounded-xl border border-[#93C5FD] shadow-2xs overflow-hidden">
@@ -491,6 +517,49 @@ export const DatabricksWarehouseView: React.FC = () => {
                 </div>
               </div>
             )}
+          </div>
+
+          {/* Safe Idempotent Replay Card */}
+          <div className="bg-white rounded-xl border border-[#E1E5EA] p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-[#1473E6]" />
+                <h3 className="text-sm font-bold text-[#1E2229]">
+                  Safe Idempotent Lakehouse &amp; Quarantine Replay
+                </h3>
+              </div>
+              <p className="text-xs text-[#475569] max-w-2xl leading-relaxed">
+                Safely re-ingest pending quarantine records or Bronze Delta event slices after registering aliases or topics. Duplicate composite keys (<code className="font-mono text-[#1E2229]">dedup_key</code>) are automatically skipped so PACT metrics and profiles never double-count.
+              </p>
+              {replaySummary && (
+                <div className="pt-1 text-xs font-medium text-emerald-700 tabular-nums">
+                  Last Replay ({replaySummary.mode === 'dlq' ? 'DLQ Quarantine' : 'Databricks Bronze'}):{' '}
+                  {replaySummary.attempted} attempted · {replaySummary.replayed} replayed ·{' '}
+                  {replaySummary.deduplicated} deduplicated · {replaySummary.stillQuarantined} still quarantined
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={isReplaying !== null}
+                onClick={() => handleSafeReplay('dlq')}
+                className="px-3.5 py-2 rounded-lg border border-[#D0D7DE] bg-white hover:border-[#1473E6] text-xs font-semibold text-[#1E2229] hover:text-[#1473E6] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isReplaying === 'dlq' ? 'animate-spin' : ''}`} />
+                <span>{isReplaying === 'dlq' ? 'Replaying DLQ...' : 'Replay Pending DLQ'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={isReplaying !== null}
+                onClick={() => handleSafeReplay('databricks_bronze')}
+                className="px-3.5 py-2 rounded-lg bg-[#1473E6] hover:bg-[#0D66D0] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>{isReplaying === 'databricks_bronze' ? 'Replaying Bronze...' : 'Replay Bronze Slice'}</span>
+              </button>
+            </div>
           </div>
 
           {/* Collapsed-by-Default Sync Activity Accordion */}

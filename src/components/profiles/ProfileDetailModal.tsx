@@ -32,6 +32,7 @@ interface ProfileDetailModalProps {
 export const ProfileDetailModal: React.FC<ProfileDetailModalProps> = ({ profile, onClose }) => {
   const { updateProfileConsent, audiences } = useCDP();
   const [activeTab, setActiveTab] = useState<'overview' | 'graph' | 'timeline' | 'consent'>('overview');
+  const [showPsychoDetails, setShowPsychoDetails] = useState(false);
 
   const getNodeIcon = (type: string) => {
     switch (type) {
@@ -251,6 +252,53 @@ export const ProfileDetailModal: React.FC<ProfileDetailModalProps> = ({ profile,
                       <span className="text-[#1E2229]">Full Legal Name</span>
                       <span className="font-semibold text-[#2C2C2C]">{profile.unifiedName}</span>
                     </div>
+                    <div className="flex justify-between items-center py-1 border-b border-[#F2F4F7] gap-2">
+                      <span className="text-[#1E2229]">Date of Birth</span>
+                      <div className="flex items-center gap-1.5">
+                        {profile.attributes.dateOfBirth ? (
+                          <span className="font-mono font-semibold text-[#2C2C2C]">
+                            {profile.attributes.dateOfBirth}
+                          </span>
+                        ) : (
+                          <span className="italic text-[#64748B]">Not provided</span>
+                        )}
+                        {profile.attributes.attributeProvenance?.dateOfBirth?.source && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#F1F5F9] text-[#475569] border border-[#E1E5EA]">
+                            {profile.attributes.attributeProvenance.dateOfBirth.source}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex justify-between items-center py-1 border-b border-[#F2F4F7] gap-2">
+                      <span className="text-[#1E2229]">Gender</span>
+                      <div className="flex items-center gap-1.5">
+                        {profile.attributes.gender ? (
+                          <span className="font-semibold text-[#2C2C2C]">{profile.attributes.gender}</span>
+                        ) : (
+                          <span className="italic text-[#64748B]">Not provided</span>
+                        )}
+                        {profile.attributes.attributeProvenance?.gender?.source && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#F1F5F9] text-[#475569] border border-[#E1E5EA]">
+                            {profile.attributes.attributeProvenance.gender.source}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex justify-between items-center py-1 border-b border-[#F2F4F7] gap-2">
+                      <span className="text-[#1E2229]">Loyalty Tier</span>
+                      <div className="flex items-center gap-1.5">
+                        {profile.attributes.loyaltyTier ? (
+                          <span className="font-semibold text-[#2C2C2C]">{profile.attributes.loyaltyTier}</span>
+                        ) : (
+                          <span className="italic text-[#64748B]">Not provided</span>
+                        )}
+                        {profile.attributes.attributeProvenance?.loyaltyTier?.source && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#F1F5F9] text-[#475569] border border-[#E1E5EA]">
+                            {profile.attributes.attributeProvenance.loyaltyTier.source}
+                          </span>
+                        )}
+                      </div>
+                    </div>
                     <div className="flex justify-between py-1 border-b border-[#F2F4F7]">
                       <span className="text-[#1E2229]">Company & Title</span>
                       <span className="font-semibold text-[#2C2C2C]">{profile.attributes.company || 'Direct Consumer'} ({profile.attributes.jobTitle || 'Individual'})</span>
@@ -302,6 +350,80 @@ export const ProfileDetailModal: React.FC<ProfileDetailModalProps> = ({ profile,
                     </div>
                   </div>
                 )}
+
+              {/* Psychographics & Affinities with TTL / Consent Suppression */}
+              {profile.attributes?.psychographics && profile.attributes.psychographics.length > 0 && (
+                <div className="p-3.5 bg-[#FFFFFF] rounded border border-[#E1E5EA] space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="font-semibold text-[#1E2229] text-[11px] uppercase tracking-wider">
+                      Psychographics &amp; Affinities ({profile.attributes.psychographics.length})
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => setShowPsychoDetails(prev => !prev)}
+                      className="text-[11px] font-semibold text-[#1473E6] hover:text-[#0D66D0] cursor-pointer"
+                    >
+                      {showPsychoDetails ? 'Hide Provenance & TTL' : 'Inspect Provenance & TTL'}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {profile.attributes.psychographics.map(trait => {
+                      const isExpired =
+                        trait.status === 'Expired' ||
+                        (Boolean(trait.expiresAt) && Date.parse(trait.expiresAt) < Date.now());
+                      const isUnconsented = trait.status === 'Unconsented';
+                      const badgeTone = isUnconsented
+                        ? 'bg-rose-50 text-rose-700 border-rose-200'
+                        : isExpired
+                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                        : 'bg-emerald-50 text-emerald-700 border-emerald-200';
+                      const badgeLabel = isUnconsented
+                        ? 'Unconsented · Suppressed'
+                        : isExpired
+                        ? 'Expired · Suppressed'
+                        : 'Active · Eligible';
+
+                      return (
+                        <div
+                          key={trait.id}
+                          className="p-2.5 rounded border border-[#E1E5EA] bg-[#F8FAFC] space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-xs text-[#1E2229]">{trait.label}</span>
+                            <span
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap shrink-0 ${badgeTone}`}
+                            >
+                              {isUnconsented ? (
+                                <ShieldAlert className="w-3 h-3" />
+                              ) : isExpired ? (
+                                <Clock className="w-3 h-3" />
+                              ) : (
+                                <CheckCircle2 className="w-3 h-3" />
+                              )}
+                              <span>{badgeLabel}</span>
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-[#475569] flex items-center justify-between gap-2">
+                            <span>{trait.category}</span>
+                            <span className="font-mono tabular-nums">
+                              {Math.round(trait.confidence * 100)}% confidence
+                            </span>
+                          </div>
+                          {showPsychoDetails && (
+                            <div className="pt-1.5 border-t border-[#E1E5EA] text-[10px] text-[#475569] space-y-0.5">
+                              <div>Source: <strong className="text-[#1E2229]">{trait.source}</strong></div>
+                              <div>Purpose: {trait.purpose}</div>
+                              <div className="font-mono">
+                                Expires: {new Date(trait.expiresAt).toLocaleDateString()}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

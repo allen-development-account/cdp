@@ -332,6 +332,10 @@ class DatabricksLakehouseService {
     };
   }
 
+  public getBronzeRows(): BronzeEcommerceRow[] {
+    return [...this.store.bronzeEvents];
+  }
+
   private async executeCloudSqlStatement(statement: string): Promise<{
     statementId: string;
     columns: string[];

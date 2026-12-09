@@ -72,6 +72,8 @@ export const INITIAL_PACT_PACKS: PactAudiencePack[] = [
     price: 2200,
     privacyStatus: 'Consent Verified · Privacy-Safe',
     createdAt: '2026-11-22',
+    psychographicTags: ['Eco-Conscious', 'Value Seekers', 'Wellness & Outdoor'],
+    requiresDateOfBirth: false,
   },
   {
     id: 'pack_recent_movers',
@@ -86,6 +88,8 @@ export const INITIAL_PACT_PACKS: PactAudiencePack[] = [
     price: 4.5,
     privacyStatus: 'Consent Verified · Privacy-Safe',
     createdAt: '2026-11-23',
+    psychographicTags: ['Eco-Conscious', 'Luxury & VIP'],
+    requiresDateOfBirth: true,
   },
   {
     id: 'pack_vip_loyalty',
@@ -100,6 +104,8 @@ export const INITIAL_PACT_PACKS: PactAudiencePack[] = [
     price: 2850,
     privacyStatus: 'Consent Verified · Privacy-Safe',
     createdAt: '2026-11-24',
+    psychographicTags: ['Luxury & VIP', 'Tech Early Adopters'],
+    requiresDateOfBirth: true,
   },
   {
     id: 'pack_fashion_browsers',
@@ -114,6 +120,8 @@ export const INITIAL_PACT_PACKS: PactAudiencePack[] = [
     price: 3.25,
     privacyStatus: 'Consent Verified · Privacy-Safe',
     createdAt: '2026-11-25',
+    psychographicTags: ['Wellness & Outdoor', 'Eco-Conscious'],
+    requiresDateOfBirth: false,
   },
   {
     id: 'pack_gadget_upgraders',
@@ -128,6 +136,8 @@ export const INITIAL_PACT_PACKS: PactAudiencePack[] = [
     price: 1950,
     privacyStatus: 'Consent Verified · Privacy-Safe',
     createdAt: '2026-11-26',
+    psychographicTags: ['Tech Early Adopters', 'Luxury & VIP'],
+    requiresDateOfBirth: false,
   },
   {
     id: 'pack_travel_dining',
@@ -142,6 +152,8 @@ export const INITIAL_PACT_PACKS: PactAudiencePack[] = [
     price: 2100,
     privacyStatus: 'Consent Verified · Privacy-Safe',
     createdAt: '2026-11-27',
+    psychographicTags: ['Luxury & VIP', 'Wellness & Outdoor'],
+    requiresDateOfBirth: true,
   },
   {
     id: 'pack_finance_card',
@@ -156,6 +168,8 @@ export const INITIAL_PACT_PACKS: PactAudiencePack[] = [
     price: 2600,
     privacyStatus: 'Consent Verified · Privacy-Safe',
     createdAt: '2026-11-28',
+    psychographicTags: ['Value Seekers', 'Tech Early Adopters'],
+    requiresDateOfBirth: true,
   },
 ];
 
@@ -193,6 +207,11 @@ export const INITIAL_PACT_CAMPAIGNS: PactCampaignRecord[] = [
     freshnessLabel: 'Synced 12m ago',
     consentPassRatePct: 99.4,
     eligibleProfilesActivated: 182400,
+    attributionState: 'Provisional',
+    windowClosesAt: '2026-12-24T23:59:59Z',
+    lateEventsCount: 0,
+    psychographicTags: ['Luxury & VIP', 'Tech Early Adopters'],
+    requiresDateOfBirth: true,
     guaranteeClause:
       'Guaranteed: 5,000 qualified sign-ups within 30 days. Shortfalls auto-credit at $1.20/sign-up.',
     auditEvents: [
@@ -256,6 +275,11 @@ export const INITIAL_PACT_CAMPAIGNS: PactCampaignRecord[] = [
     freshnessLabel: 'Synced 28m ago',
     consentPassRatePct: 98.7,
     eligibleProfilesActivated: 134800,
+    attributionState: 'Provisional',
+    windowClosesAt: '2026-12-25T23:59:59Z',
+    lateEventsCount: 1,
+    psychographicTags: ['Eco-Conscious'],
+    requiresDateOfBirth: true,
     guaranteeClause:
       'Guaranteed: 220 attributed purchases within 30 days. Shortfalls auto-credit at $24.00/purchase.',
     auditEvents: [
@@ -319,6 +343,11 @@ export const INITIAL_PACT_CAMPAIGNS: PactCampaignRecord[] = [
     freshnessLabel: 'Synced 6m ago',
     consentPassRatePct: 99.1,
     eligibleProfilesActivated: 298400,
+    attributionState: 'Provisional',
+    windowClosesAt: '2026-12-11T23:59:59Z',
+    lateEventsCount: 0,
+    psychographicTags: ['Wellness & Outdoor', 'Eco-Conscious'],
+    requiresDateOfBirth: false,
     guaranteeClause:
       'Guaranteed: 250,000 verified profiles reached within 14 days. Shortfalls auto-credit pro-rata at $30/1k reach.',
     auditEvents: [

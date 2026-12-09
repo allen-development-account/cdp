@@ -158,7 +158,7 @@ export interface CDPEvent {
     | 'SupportTicket'
     | 'Search'
     | 'ProductView';
-  channel: 'Web SDK' | 'Mobile SDK' | 'Snowflake Batch' | 'Salesforce CRM' | 'POS Terminal' | 'Kafka Ingestion';
+  channel: 'Web SDK' | 'Mobile SDK' | 'Snowflake Batch' | 'Salesforce CRM' | 'POS Terminal' | 'Kafka Ingestion' | 'Webhook' | 'Preference Center' | '3P Enrichment';
   schemaId: string;
   identifiers: {
     cookieId?: string;
@@ -209,7 +209,19 @@ export interface CustomerProfile {
     abandonedCartCount?: number;
     lastAbandonedCartTotal?: number;
     lastAbandonedItems?: string[];
+    dateOfBirth?: string | null;
+    gender?: string | null;
+    loyaltyTier?: string | null;
     extensibleTraits?: Record<string, any>;
+    attributeProvenance?: Record<
+      string,
+      {
+        source: string;
+        updatedAt: string;
+        trustRank: number;
+      }
+    >;
+    psychographics?: PsychographicTrait[];
   };
   consent: PrivacyConsent;
   predictions: AIPredictions;
@@ -738,7 +750,8 @@ export interface DeadLetterQueueItem {
     | 'INVALID_BOOLEAN_FLAG'
     | 'INVALID_CUSTOMER_TIER'
     | 'MISSING_PACT_ID'
-    | 'INVALID_IDENTIFIER_TYPE';
+    | 'INVALID_IDENTIFIER_TYPE'
+    | 'INVALID_DATE_OF_BIRTH';
   errorMessage: string;
   rawPayload: Record<string, any> | string;
   retryCount: number;
@@ -851,5 +864,58 @@ export interface SchemaDriftEntry {
   status: 'UNMAPPED' | 'MAPPED' | 'EXTENSIBLE' | 'IGNORED';
   mappedTarget?: string;
 }
+
+export type PsychographicCategory =
+  | 'interests'
+  | 'values'
+  | 'lifestyle_habits'
+  | 'attitudes'
+  | 'motivations'
+  | 'brand_affinities';
+
+export interface PsychographicTrait {
+  id: string;
+  traitKey: string;
+  category: PsychographicCategory;
+  label: string;
+  value: string;
+  source: string;
+  confidence: number; // 0..1
+  purpose: string;
+  consentGranted: boolean;
+  updatedAt: string;
+  expiresAt: string;
+  status?: 'Active' | 'Expired' | 'Unconsented';
+}
+
+export type GoldenSchemaVersionTag = 'v1' | 'v1.1' | 'v2';
+
+export interface SchemaAliasRule {
+  alias: string;
+  canonicalField: string;
+  transform: string;
+  source?: string;
+  createdAt: string;
+}
+
+export interface PromotedSchemaAttribute {
+  fieldName: string;
+  schemaVersion: 'v1.1' | 'v2';
+  dataType: 'string' | 'number' | 'boolean' | 'date' | 'array';
+  nullable: boolean;
+  description: string;
+  promotedAt: string;
+}
+
+export interface RegisteredTopicSchema {
+  eventType: string;
+  topic: string;
+  schemaVersion: GoldenSchemaVersionTag;
+  verifiedForPact: boolean;
+  requiredFields: string[];
+  description: string;
+  registeredAt: string;
+}
+
 
 

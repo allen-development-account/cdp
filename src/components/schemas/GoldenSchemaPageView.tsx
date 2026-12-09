@@ -37,6 +37,7 @@ import { useCDP } from '../../context/CDPContext';
 import { PageBackButton } from '../common/PageBackButton';
 import {
   Dataset,
+  GoldenSchemaVersionTag,
   IngestionSource,
   SchemaDriftEntry,
   SchemaField,
@@ -190,17 +191,38 @@ export const GoldenSchemaPageView: React.FC = () => {
     setActiveTab,
     addAuditLog,
     goldenHealth,
+    schemaEvolution,
+    refreshSchemaContracts,
+    promoteSchemaVersion,
+    registerSchemaAlias,
+    registerTopicSchema,
   } = useCDP();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Spec modal (keeps main screen uncluttered)
   const [showSpecModal, setShowSpecModal] = useState<boolean>(false);
-  const [specModalTab, setSpecModalTab] = useState<'profile' | 'event' | 'json_schema'>('profile');
+  const [specModalTab, setSpecModalTab] = useState<'profile' | 'event' | 'evolution' | 'json_schema'>('profile');
   const [copiedSpecJson, setCopiedSpecJson] = useState<boolean>(false);
   const [contractFilterGroup, setContractFilterGroup] = useState<
     'All' | 'Identity Spine' | 'Person & Location' | 'Behavior & Spend' | 'Consent & Privacy'
   >('All');
+
+  // Schema evolution / alias / topic quick forms (inside Spec Modal)
+  const [promoteVersionTarget, setPromoteVersionTarget] = useState<GoldenSchemaVersionTag>('v2');
+  const [promoteFieldName, setPromoteFieldName] = useState<string>('');
+  const [promoteFieldType, setPromoteFieldType] = useState<'string' | 'number' | 'boolean' | 'date' | 'object'>('string');
+  const [promoteFieldDesc, setPromoteFieldDesc] = useState<string>('');
+  const [evolutionFeedback, setEvolutionFeedback] = useState<string>('');
+  const [isEvolvingSchema, setIsEvolvingSchema] = useState<boolean>(false);
+
+  const [newAliasName, setNewAliasName] = useState<string>('');
+  const [newAliasCanonical, setNewAliasCanonical] = useState<string>('date_of_birth');
+  const [newAliasReplayDlq, setNewAliasReplayDlq] = useState<boolean>(true);
+
+  const [newTopicEventType, setNewTopicEventType] = useState<string>('');
+  const [newTopicName, setNewTopicName] = useState<string>('cdp.behavioral.events');
+  const [newTopicVerifiedPact, setNewTopicVerifiedPact] = useState<boolean>(false);
 
   // 5-step wizard state
   const [activeStep, setActiveStep] = useState<1 | 2 | 3 | 4 | 5>(1);
@@ -1472,11 +1494,14 @@ export const GoldenSchemaPageView: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setShowSpecModal(true)}
+            onClick={() => {
+              setShowSpecModal(true);
+              void refreshSchemaContracts();
+            }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D0D7DE] bg-white hover:border-[#1473E6] text-xs font-semibold text-[#1E2229] hover:text-[#1473E6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Layers className="w-3.5 h-3.5 text-[#1473E6]" />
-            <span>Golden Schema {GOLDEN_SCHEMA_VERSION} Spec</span>
+            <span>Golden Schema {schemaEvolution.activeSchemaVersion || GOLDEN_SCHEMA_VERSION} Spec</span>
           </button>
         </div>
 
@@ -1489,7 +1514,7 @@ export const GoldenSchemaPageView: React.FC = () => {
               </h1>
               <InfoTip
                 tone="light"
-                text="Canonical Golden Schema v1 standardizes online streams, files, and PACT outcome signals into one Customer 360 model."
+                text="Canonical Golden Schema standardizes online streams, files, and PACT outcome signals into one backward-compatible Customer 360 model."
               />
             </div>
             <p className="text-xs sm:text-sm text-sky-100/90">
@@ -1499,10 +1524,12 @@ export const GoldenSchemaPageView: React.FC = () => {
 
           <div className="flex flex-wrap items-center gap-2.5 text-xs text-sky-200 font-medium tabular-nums shrink-0">
             <span>{profiles.length.toLocaleString()} Profiles Live</span>
+            <span className="text-sky-400/60">·</span>
+            <span>Contract {schemaEvolution.activeSchemaVersion || GOLDEN_SCHEMA_VERSION}</span>
             {goldenHealth.totalValidated > 0 && (
               <>
                 <span className="text-sky-400/60">·</span>
-                <span>{goldenHealth.passRatePct}% Validated ({goldenHealth.schemaVersion})</span>
+                <span>{goldenHealth.passRatePct}% Validated</span>
                 <span className="text-sky-400/60">·</span>
                 <span className={goldenHealth.totalQuarantined > 0 ? 'text-amber-300' : 'text-emerald-300'}>
                   {goldenHealth.totalQuarantined} Quarantined
@@ -1512,82 +1539,88 @@ export const GoldenSchemaPageView: React.FC = () => {
           </div>
         </div>
 
-        {/* 5-Step Progress Bar */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-          {(
-            [
-              { step: 1, title: '1. Source Type', tip: 'Select online integration or offline file source.' },
-              {
-                step: 2,
-                title: isOfflineExcel
-                  ? '2. Upload Excel'
-                  : isWebSdk
-                  ? '2. Install Web SDK'
-                  : isKafkaSource
-                  ? '2. Apache Kafka'
-                  : '2. Connect & Load',
-                tip: isOfflineExcel
-                  ? 'Upload offline POS Excel or CSV file.'
-                  : isWebSdk
-                  ? 'Configure storefront, copy your client-side <script>, and verify live events.'
-                  : isKafkaSource
-                  ? 'Connect Kafka cluster, bind topic/consumer group, and consume partitioned messages.'
-                  : 'Configure endpoint/auth and fetch or paste incoming payload.',
-              },
-              {
-                step: 3,
-                title: '3. Map Fields',
-                tip: 'Auto-match incoming columns to Golden XDM fields.',
-              },
-              {
-                step: 4,
-                title: '4. Preview & Check',
-                tip: 'Inspect normalized Golden JSON and profile merges.',
-              },
-              {
-                step: 5,
-                title: '5. Ingest Live',
-                tip: 'Apply DULE privacy tags and write unified profiles.',
-              },
-            ] as const
-          ).map(item => {
-            const isCurrent = activeStep === item.step;
-            const isCompleted = activeStep > item.step || (item.step === 5 && ingestionResult !== null);
-            const isDisabled = item.step > 2 && !hasLoadedRows;
+        {/* Minimal Step Progress Header & Bar */}
+        {(() => {
+          const wizardSteps = [
+            { step: 1 as const, label: 'Source Type' },
+            {
+              step: 2 as const,
+              label: isOfflineExcel
+                ? 'Upload Excel'
+                : isWebSdk
+                ? 'Install Web SDK'
+                : isKafkaSource
+                ? 'Apache Kafka'
+                : 'Connect & Load',
+            },
+            { step: 3 as const, label: 'Map Fields' },
+            { step: 4 as const, label: 'Preview & Check' },
+            { step: 5 as const, label: 'Ingest Live' },
+          ];
+          const currentMeta = wizardSteps.find(s => s.step === activeStep) || wizardSteps[0];
+          const progressPct = ingestionResult !== null ? 100 : (activeStep / wizardSteps.length) * 100;
 
-            return (
-              <button
-                key={item.step}
-                type="button"
-                disabled={isDisabled}
-                onClick={() => setActiveStep(item.step)}
-                className={`rounded-xl px-3 py-2.5 border transition-all flex items-center justify-between gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-                  isCurrent
-                    ? 'bg-[#EFF6FF] border-[#1473E6] text-[#1E2229]'
-                    : isCompleted
-                    ? 'bg-white border-[#CBD5E1] text-[#1E2229] hover:border-[#1473E6]'
-                    : 'bg-white border-[#E1E5EA] text-[#64748B] hover:border-[#94A3B8]'
-                }`}
-              >
+          return (
+            <div className="bg-white rounded-xl border border-[#E1E5EA] px-4 py-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0 ${
-                      isCurrent
-                        ? 'bg-[#1473E6] text-white'
-                        : isCompleted
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-[#E2E8F0] text-[#475569]'
-                    }`}
+                  <button
+                    type="button"
+                    disabled={activeStep === 1}
+                    onClick={() => setActiveStep(prev => (prev > 1 ? ((prev - 1) as 1 | 2 | 3 | 4 | 5) : prev))}
+                    aria-label="Go to previous step"
+                    title={activeStep > 1 ? 'Previous step' : 'First step'}
+                    className="w-7 h-7 rounded-lg border border-[#E1E5EA] bg-[#F8FAFC] hover:bg-[#EFF6FF] hover:border-[#1473E6] text-[#1E2229] hover:text-[#1473E6] flex items-center justify-center transition-colors shrink-0 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-[#F8FAFC] disabled:hover:border-[#E1E5EA] disabled:hover:text-[#1E2229]"
                   >
-                    {isCompleted && !isCurrent ? <Check className="w-3 h-3" /> : item.step}
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="text-xs font-semibold text-[#64748B] whitespace-nowrap tabular-nums">
+                    Step {activeStep} of {wizardSteps.length}
                   </span>
-                  <span className="text-xs font-semibold truncate">{item.title}</span>
+                  <span className="text-[#CBD5E1]" aria-hidden="true">·</span>
+                  <span className="text-sm font-bold text-[#1E2229] truncate">
+                    {currentMeta.label}
+                  </span>
                 </div>
-                <InfoTip text={item.tip} align="right" />
-              </button>
-            );
-          })}
-        </div>
+
+                <span className="text-xs font-semibold text-[#475569] tabular-nums shrink-0">
+                  {ingestionResult !== null ? 'Complete' : `${Math.round(progressPct)}%`}
+                </span>
+              </div>
+
+              <div
+                role="progressbar"
+                aria-valuenow={Math.round(progressPct)}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label={`Step ${activeStep} of ${wizardSteps.length}: ${currentMeta.label}`}
+                className="grid grid-cols-5 gap-1.5"
+              >
+                {wizardSteps.map(item => {
+                  const isFilled = activeStep >= item.step || ingestionResult !== null;
+                  const isDisabled = item.step > 2 && !hasLoadedRows;
+                  return (
+                    <button
+                      key={item.step}
+                      type="button"
+                      disabled={isDisabled}
+                      onClick={() => setActiveStep(item.step)}
+                      title={`Step ${item.step}: ${item.label}`}
+                      aria-label={`Step ${item.step}: ${item.label}`}
+                      className={`h-1.5 rounded-full transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                        ingestionResult !== null
+                          ? 'bg-emerald-600'
+                          : isFilled
+                          ? 'bg-[#1473E6]'
+                          : 'bg-[#E2E8F0] hover:bg-[#CBD5E1]'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* STEP 1: CHOOSE SOURCE TYPE */}
         {activeStep === 1 && (
@@ -3469,10 +3502,10 @@ export const GoldenSchemaPageView: React.FC = () => {
             <div className="px-5 py-4 border-b border-[#E1E5EA] flex items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-[#1E2229]">
-                  Canonical Golden Schema Contract · Version {GOLDEN_SCHEMA_VERSION}
+                  Canonical Golden Schema Contract · Active {schemaEvolution.activeSchemaVersion || GOLDEN_SCHEMA_VERSION}
                 </h2>
                 <p className="text-xs text-[#64748B]">
-                  Standardized Customer Profile &amp; Event/PACT Outcome contracts · Safe extensions · Quarantine-gated ingestion
+                  Standardized Customer Profile &amp; Event/PACT Outcome contracts · Nullable optional attributes · Non-breaking version evolution
                 </p>
               </div>
               <button
@@ -3487,10 +3520,11 @@ export const GoldenSchemaPageView: React.FC = () => {
 
             {/* Primary Spec Section Tabs */}
             <div className="px-5 pt-3 border-b border-[#E1E5EA] flex flex-wrap items-center justify-between gap-2 bg-[#F8FAFC]">
-              <div className="flex items-center gap-1.5 pb-2.5">
+              <div className="flex flex-wrap items-center gap-1.5 pb-2.5">
                 {[
-                  { id: 'profile' as const, label: 'Customer Profile (v1 · 21 Fields)' },
-                  { id: 'event' as const, label: 'Event & PACT Outcome (v1)' },
+                  { id: 'profile' as const, label: 'Customer Profile (21 Fields)' },
+                  { id: 'event' as const, label: 'Event & PACT Outcome' },
+                  { id: 'evolution' as const, label: `Versions, Aliases & Topics (${schemaEvolution.activeSchemaVersion})` },
                   { id: 'json_schema' as const, label: 'JSON Schema (Draft 2020-12)' },
                 ].map(t => (
                   <button
@@ -3511,7 +3545,7 @@ export const GoldenSchemaPageView: React.FC = () => {
               <div className="text-[11px] text-[#475569] pb-2.5 tabular-nums">
                 {goldenHealth.totalValidated > 0
                   ? `${goldenHealth.passRatePct}% Pass · ${goldenHealth.totalQuarantined} Quarantined · ${goldenHealth.consentEligibilityPct}% Consent`
-                  : 'Version v1 · Extensible via extensions{}'}
+                  : `Active ${schemaEvolution.activeSchemaVersion || 'v2'} · Backward-compatible`}
               </div>
             </div>
 
@@ -3603,6 +3637,284 @@ export const GoldenSchemaPageView: React.FC = () => {
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+
+            {specModalTab === 'evolution' && (
+              <div className="overflow-y-auto p-5 space-y-5">
+                {evolutionFeedback && (
+                  <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800 flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                    <span>{evolutionFeedback}</span>
+                  </div>
+                )}
+
+                {/* Schema Versions */}
+                <div className="space-y-2.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#475569]">
+                    Schema Version Promotion (Backward-Compatible)
+                  </h3>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    {(['v1', 'v1.1', 'v2'] as GoldenSchemaVersionTag[]).map(ver => {
+                      const isActive = schemaEvolution.activeSchemaVersion === ver;
+                      const meta = schemaEvolution.versionsMetadata[ver];
+                      return (
+                        <div
+                          key={ver}
+                          className={`rounded-xl border p-3.5 flex flex-col justify-between gap-2.5 ${
+                            isActive ? 'border-[#1473E6] bg-[#EFF6FF]/60' : 'border-[#E1E5EA] bg-white'
+                          }`}
+                        >
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-xs font-bold text-[#1E2229]">{ver}</span>
+                              {isActive && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-semibold">
+                                  <CheckCircle2 className="w-3 h-3" /> Active
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-[#475569] leading-snug">
+                              {meta?.summary || `Golden Schema ${ver} contract`}
+                            </p>
+                          </div>
+                          {!isActive && (
+                            <button
+                              type="button"
+                              disabled={isEvolvingSchema}
+                              onClick={async () => {
+                                setIsEvolvingSchema(true);
+                                const res = await promoteSchemaVersion({ targetVersion: ver });
+                                setIsEvolvingSchema(false);
+                                if (res.success) {
+                                  setEvolutionFeedback(`Active Golden Schema switched to ${ver} without breaking existing feeds.`);
+                                }
+                              }}
+                              className="w-full py-1.5 rounded-lg border border-[#D0D7DE] bg-white hover:border-[#1473E6] text-xs font-semibold text-[#1E2229] hover:text-[#1473E6] cursor-pointer"
+                            >
+                              Activate {ver}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Promote Optional Field */}
+                  <div className="rounded-xl border border-[#E1E5EA] bg-[#F8FAFC] p-3.5 space-y-2.5">
+                    <div className="text-xs font-semibold text-[#1E2229]">
+                      Promote Nullable Attribute to Canonical Contract
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                      <select
+                        value={promoteVersionTarget}
+                        onChange={e => setPromoteVersionTarget(e.target.value as GoldenSchemaVersionTag)}
+                        className="px-2.5 py-1.5 rounded-lg border border-[#D0D7DE] bg-white text-xs text-[#1E2229]"
+                      >
+                        <option value="v1.1">Target v1.1</option>
+                        <option value="v2">Target v2</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={promoteFieldName}
+                        onChange={e => setPromoteFieldName(e.target.value)}
+                        placeholder="Field key (e.g. household_size)"
+                        className="px-2.5 py-1.5 rounded-lg border border-[#D0D7DE] bg-white text-xs text-[#1E2229]"
+                      />
+                      <select
+                        value={promoteFieldType}
+                        onChange={e => setPromoteFieldType(e.target.value as typeof promoteFieldType)}
+                        className="px-2.5 py-1.5 rounded-lg border border-[#D0D7DE] bg-white text-xs text-[#1E2229]"
+                      >
+                        <option value="string">string (nullable)</option>
+                        <option value="number">number (nullable)</option>
+                        <option value="boolean">boolean (nullable)</option>
+                        <option value="date">date (nullable)</option>
+                      </select>
+                      <button
+                        type="button"
+                        disabled={isEvolvingSchema || !promoteFieldName.trim()}
+                        onClick={async () => {
+                          setIsEvolvingSchema(true);
+                          const res = await promoteSchemaVersion({
+                            targetVersion: promoteVersionTarget,
+                            fieldName: promoteFieldName.trim(),
+                            dataType: promoteFieldType,
+                            nullable: true,
+                            description: promoteFieldDesc.trim() || undefined,
+                          });
+                          setIsEvolvingSchema(false);
+                          if (res.success) {
+                            setEvolutionFeedback(`Promoted nullable field "${promoteFieldName.trim()}" into ${promoteVersionTarget}.`);
+                            setPromoteFieldName('');
+                            setPromoteFieldDesc('');
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#1473E6] hover:bg-[#0D66D0] disabled:bg-slate-300 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        Promote Field
+                      </button>
+                    </div>
+                    {schemaEvolution.promotedAttributes.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {schemaEvolution.promotedAttributes.map(attr => (
+                          <span
+                            key={`${attr.version}-${attr.fieldName}`}
+                            className="px-2 py-0.5 rounded border border-[#BFDBFE] bg-white text-[11px] font-mono text-[#0D66D0]"
+                          >
+                            {attr.fieldName} ({attr.dataType} · {attr.version})
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Field Aliases */}
+                <div className="space-y-2.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#475569]">
+                    Field Alias Normalization Rules ({schemaEvolution.aliases.length})
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 bg-[#F8FAFC] p-3 rounded-xl border border-[#E1E5EA]">
+                    <input
+                      type="text"
+                      value={newAliasName}
+                      onChange={e => setNewAliasName(e.target.value)}
+                      placeholder="Incoming alias (e.g. cust_dob)"
+                      className="px-2.5 py-1.5 rounded-lg border border-[#D0D7DE] bg-white text-xs text-[#1E2229]"
+                    />
+                    <select
+                      value={newAliasCanonical}
+                      onChange={e => setNewAliasCanonical(e.target.value)}
+                      className="px-2.5 py-1.5 rounded-lg border border-[#D0D7DE] bg-white text-xs text-[#1E2229]"
+                    >
+                      <option value="date_of_birth">date_of_birth</option>
+                      <option value="gender">gender</option>
+                      <option value="loyalty_tier">loyalty_tier</option>
+                      <option value="email">email</option>
+                      <option value="phone">phone</option>
+                      <option value="total_spend">total_spend</option>
+                      <option value="occurred_at">occurred_at</option>
+                    </select>
+                    <label className="inline-flex items-center gap-1.5 text-xs text-[#475569] px-1">
+                      <input
+                        type="checkbox"
+                        checked={newAliasReplayDlq}
+                        onChange={e => setNewAliasReplayDlq(e.target.checked)}
+                        className="rounded border-[#CBD5E1] text-[#1473E6]"
+                      />
+                      <span>Replay matching DLQ</span>
+                    </label>
+                    <button
+                      type="button"
+                      disabled={isEvolvingSchema || !newAliasName.trim()}
+                      onClick={async () => {
+                        setIsEvolvingSchema(true);
+                        const res = await registerSchemaAlias({
+                          alias: newAliasName.trim(),
+                          canonicalField: newAliasCanonical,
+                          replayDlq: newAliasReplayDlq,
+                        });
+                        setIsEvolvingSchema(false);
+                        if (res.success) {
+                          setEvolutionFeedback(
+                            `Alias "${newAliasName.trim()}" -> "${newAliasCanonical}" saved${res.dlqReplayed ? ` (${res.dlqReplayed} DLQ replayed)` : ''}.`
+                          );
+                          setNewAliasName('');
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-[#1473E6] hover:bg-[#0D66D0] disabled:bg-slate-300 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Add Alias Rule
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {schemaEvolution.aliases.slice(0, 14).map(rule => (
+                      <span
+                        key={rule.alias}
+                        className="px-2 py-1 rounded border border-[#E1E5EA] bg-white text-[11px] font-mono text-[#1E2229]"
+                      >
+                        {rule.alias} <span className="text-[#94A3B8]">→</span>{' '}
+                        <strong className="text-[#1473E6]">{rule.canonicalField}</strong>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Registered Event Topics */}
+                <div className="space-y-2.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#475569]">
+                    Registered Kafka Event Topics ({schemaEvolution.registeredTopics.length})
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 bg-[#F8FAFC] p-3 rounded-xl border border-[#E1E5EA]">
+                    <input
+                      type="text"
+                      value={newTopicEventType}
+                      onChange={e => setNewTopicEventType(e.target.value)}
+                      placeholder="Event type (e.g. LoyaltyUpgrade)"
+                      className="px-2.5 py-1.5 rounded-lg border border-[#D0D7DE] bg-white text-xs text-[#1E2229]"
+                    />
+                    <input
+                      type="text"
+                      value={newTopicName}
+                      onChange={e => setNewTopicName(e.target.value)}
+                      placeholder="Topic (e.g. cdp.behavioral.events)"
+                      className="px-2.5 py-1.5 rounded-lg border border-[#D0D7DE] bg-white text-xs text-[#1E2229]"
+                    />
+                    <label className="inline-flex items-center gap-1.5 text-xs text-[#475569] px-1">
+                      <input
+                        type="checkbox"
+                        checked={newTopicVerifiedPact}
+                        onChange={e => setNewTopicVerifiedPact(e.target.checked)}
+                        className="rounded border-[#CBD5E1] text-[#1473E6]"
+                      />
+                      <span>PACT outcome eligible</span>
+                    </label>
+                    <button
+                      type="button"
+                      disabled={isEvolvingSchema || !newTopicEventType.trim()}
+                      onClick={async () => {
+                        setIsEvolvingSchema(true);
+                        const res = await registerTopicSchema({
+                          eventType: newTopicEventType.trim(),
+                          topic: newTopicName.trim() || 'cdp.behavioral.events',
+                          schemaVersion: schemaEvolution.activeSchemaVersion,
+                          verifiedForPact: newTopicVerifiedPact,
+                        });
+                        setIsEvolvingSchema(false);
+                        if (res.success) {
+                          setEvolutionFeedback(
+                            `Registered event "${newTopicEventType.trim()}" to topic "${newTopicName.trim() || 'cdp.behavioral.events'}".`
+                          );
+                          setNewTopicEventType('');
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-[#1473E6] hover:bg-[#0D66D0] disabled:bg-slate-300 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Register Topic
+                    </button>
+                  </div>
+                  <div className="divide-y divide-[#E1E5EA] border border-[#E1E5EA] rounded-xl bg-white overflow-hidden">
+                    {schemaEvolution.registeredTopics.map(t => (
+                      <div key={`${t.eventType}-${t.topic}`} className="px-3.5 py-2 flex items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="font-mono font-semibold text-[#1E2229]">{t.eventType}</span>
+                          <span className="text-[#94A3B8]">→</span>
+                          <span className="font-mono text-[#0D66D0] truncate">{t.topic}</span>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-semibold border whitespace-nowrap shrink-0 ${
+                            t.verifiedForPact
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-slate-50 text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          {t.verifiedForPact ? 'PACT Outcome' : 'CDP Stream'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
 

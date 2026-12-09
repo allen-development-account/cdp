@@ -92,6 +92,10 @@ export const PactTransparencyView: React.FC = () => {
       conversionSignal,
       eligibleProfilesActivated,
       guaranteeClause,
+      psychographicTags,
+      requiresDateOfBirth,
+      excludedCount,
+      excludedBreakdown,
     } = params;
 
     createAudience({
@@ -100,7 +104,7 @@ export const PactTransparencyView: React.FC = () => {
       status: 'Active',
       rulesMatch: 'ALL',
       rules: [],
-      tags: ['PACT', 'iDataProvider', pack.category],
+      tags: ['PACT', 'iDataProvider', pack.category, ...(psychographicTags || [])],
       color: '#1473E6',
     });
 
@@ -117,6 +121,7 @@ export const PactTransparencyView: React.FC = () => {
       `Guaranteed: ${resolvedTarget.toLocaleString()} ${resolvedUnit} within ${resolvedDuration} days. Shortfalls auto-credit at $${resolvedRate.toFixed(2)}/unit.`;
     const resolvedDestination = destination ?? 'CDP Segments · Meta Ads';
     const resolvedProfiles = eligibleProfilesActivated ?? Math.round(pack.audienceCount * 0.28);
+    const closesAt = new Date(Date.now() + resolvedDuration * 24 * 60 * 60 * 1000).toISOString();
 
     const newCampaign: PactCampaignRecord = {
       id: newId,
@@ -152,6 +157,13 @@ export const PactTransparencyView: React.FC = () => {
       consentPassRatePct: 99.6,
       eligibleProfilesActivated: resolvedProfiles,
       guaranteeClause: resolvedClause,
+      attributionState: 'Provisional',
+      windowClosesAt: closesAt,
+      lateEventsCount: 0,
+      psychographicTags: psychographicTags || pack.psychographicTags || [],
+      requiresDateOfBirth: requiresDateOfBirth ?? pack.requiresDateOfBirth ?? false,
+      excludedCount: excludedCount ?? 0,
+      excludedBreakdown: excludedBreakdown || [],
       auditEvents: [
         {
           id: `aud_${newId}_1`,

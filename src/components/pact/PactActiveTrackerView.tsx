@@ -11,14 +11,16 @@ import {
   Database,
   FileCheck2,
   History,
+  Lock,
   Plus,
   Receipt,
+  RotateCcw,
   Send,
   ShieldCheck,
   Target,
   TrendingUp,
 } from 'lucide-react';
-import { useCDP } from '../../context/CDPContext';
+import { PactSettlementState, useCDP } from '../../context/CDPContext';
 import { PactOutcomeStats } from '../../schemas/goldenSchemaV1';
 import { PactAttainmentStatus, PactCampaignRecord } from '../../types/pact';
 
@@ -29,19 +31,29 @@ interface PactActiveTrackerViewProps {
   onStartNewPact: () => void;
 }
 
-function getNormalizedCampaign(c: PactCampaignRecord, liveStat?: PactOutcomeStats) {
+function getNormalizedCampaign(
+  c: PactCampaignRecord,
+  liveStat?: PactOutcomeStats,
+  settlement?: PactSettlementState
+) {
   const outcomeType = c.outcomeType ?? 'Conversion Guarantee';
   const targetVolume = c.targetVolume ?? Math.max(50, Math.round(c.conversionsCount * 1.15));
   const liveVerifiedCount = liveStat?.verifiedCount || 0;
   const liveConsentRejectedCount = liveStat?.consentRejectedCount || 0;
   const liveQuarantinedCount = liveStat?.quarantinedCount || 0;
-  const actualVolume = (c.actualVolume ?? c.conversionsCount) + liveVerifiedCount;
+  const liveLateCount = liveStat?.lateWithinWindowCount || 0;
+  const baseActualVolume = c.actualVolume ?? c.conversionsCount;
+  const actualVolume = baseActualVolume + liveVerifiedCount;
   const durationDays = c.durationDays ?? 30;
-  const daysRemaining = c.daysRemaining ?? 12;
+  const attributionState = settlement?.attributionState || c.attributionState || 'Provisional';
+  const daysRemaining = attributionState === 'Finalized' ? 0 : (c.daysRemaining ?? 12);
+  const lateEventsCount = (c.lateEventsCount || 0) + liveLateCount;
   const attainmentPct =
     targetVolume > 0 ? Math.min(130, Math.round((actualVolume / targetVolume) * 100)) : 100;
   const elapsedPct =
-    durationDays > 0
+    attributionState === 'Finalized'
+      ? 100
+      : durationDays > 0
       ? Math.max(10, Math.min(100, Math.round(((durationDays - daysRemaining) / durationDays) * 100)))
       : 50;
 
@@ -51,7 +63,7 @@ function getNormalizedCampaign(c: PactCampaignRecord, liveStat?: PactOutcomeStat
 
   const unitLabel = c.unitLabel ?? 'verified conversions';
   const makeGoodRateUsd = c.makeGoodRateUsd ?? 18.0;
-  const makeGoodCreditUsd = c.makeGoodCreditUsd ?? 0;
+  const makeGoodCreditUsd = settlement ? settlement.makeGoodCreditUsd : (c.makeGoodCreditUsd ?? 0);
   const attributionWindow = c.attributionWindow ?? '7-day click / 1-day view';
   const holdoutPct = c.holdoutPct ?? 10;
   const destination = c.destination ?? 'CDP Segments · Meta Ads';
@@ -70,10 +82,14 @@ function getNormalizedCampaign(c: PactCampaignRecord, liveStat?: PactOutcomeStat
       : baseConsentPassRatePct;
   const eligibleProfilesActivated = c.eligibleProfilesActivated ?? 142000;
   const statusReason =
-    c.statusReason ??
-    (status === 'On Track'
-      ? `Pacing ahead of expected ${elapsedPct}% time-elapsed curve`
-      : 'Conversion postback delayed 4h on downstream signal endpoint');
+    attributionState === 'Finalized'
+      ? settlement && settlement.shortfallUnits > 0
+        ? `Attribution window closed · $${settlement.makeGoodCreditUsd.toLocaleString()} make-good finalized (${settlement.shortfallUnits.toLocaleString()} unit shortfall)`
+        : 'Attribution window closed · Target met cleanly with zero shortfall'
+      : c.statusReason ??
+        (status === 'On Track'
+          ? `Pacing ahead of expected ${elapsedPct}% time-elapsed curve`
+          : 'Conversion postback delayed 4h on downstream signal endpoint');
   const guaranteeClause =
     c.guaranteeClause ??
     `Guaranteed: ${targetVolume.toLocaleString()} ${unitLabel} within ${durationDays} days. Shortfalls auto-credit at $${makeGoodRateUsd.toFixed(2)}/unit.`;
@@ -97,9 +113,20 @@ function getNormalizedCampaign(c: PactCampaignRecord, liveStat?: PactOutcomeStat
         : `${ev.event_type} Consent Blocked`,
     detail: `user_key ${ev.user_key} · $${ev.value_usd.toFixed(2)} · consent_verified=${String(ev.consent_verified)}`,
   }));
-  const auditEvents = [...liveAuditEvents, ...baseAuditEvents];
+  const settlementAudit = settlement
+    ? [
+        {
+          id: `aud_settle_${c.id}`,
+          timestamp: settlement.finalizedAt?.replace('T', ' ').slice(0, 16) || 'Finalized',
+          actor: 'PACT Settlement Engine',
+          event: 'Attribution Window Finalized',
+          detail: `Verified ${settlement.verifiedOutcomeVolume.toLocaleString()} / ${settlement.targetVolume.toLocaleString()} · Make-good settled: $${settlement.makeGoodCreditUsd.toLocaleString()}.`,
+        },
+      ]
+    : [];
+  const auditEvents = [...settlementAudit, ...liveAuditEvents, ...baseAuditEvents];
 
-  const makeGoodLedger = c.makeGoodLedger ?? [
+  const baseLedger = c.makeGoodLedger ?? [
     {
       id: `mg_${c.id}_1`,
       date: c.launchedAt,
@@ -110,14 +137,31 @@ function getNormalizedCampaign(c: PactCampaignRecord, liveStat?: PactOutcomeStat
       status: makeGoodCreditUsd > 0 ? 'Auto-Credited' : 'Protected',
     },
   ];
+  const makeGoodLedger = settlement
+    ? [
+        {
+          id: `mg_final_${c.id}`,
+          date: settlement.finalizedAt?.slice(0, 10) || new Date().toISOString().slice(0, 10),
+          trigger: 'Final Window Settlement',
+          shortfallUnits: settlement.shortfallUnits,
+          creditRateUsd: settlement.makeGoodRateUsd,
+          creditIssuedUsd: settlement.makeGoodCreditUsd,
+          status: (settlement.shortfallUnits > 0 ? 'Auto-Credited' : 'Protected') as 'Auto-Credited' | 'Protected',
+        },
+        ...baseLedger,
+      ]
+    : baseLedger;
 
   return {
     ...c,
     outcomeType,
     targetVolume,
+    baseActualVolume,
     actualVolume,
     durationDays,
     daysRemaining,
+    attributionState,
+    lateEventsCount,
     attainmentPct,
     elapsedPct,
     status,
@@ -138,6 +182,7 @@ function getNormalizedCampaign(c: PactCampaignRecord, liveStat?: PactOutcomeStat
     guaranteeClause,
     auditEvents,
     makeGoodLedger,
+    finalizedAt: settlement?.finalizedAt || c.finalizedAt,
   };
 }
 
@@ -166,21 +211,46 @@ function StatusBadge({ status }: { status: PactAttainmentStatus }) {
   );
 }
 
+function AttributionStateBadge({ state }: { state: 'Provisional' | 'Finalized' }) {
+  if (state === 'Finalized') {
+    return (
+      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap shrink-0">
+        <Lock className="w-3 h-3" />
+        Finalized
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-[#475569] border border-[#CBD5E1] whitespace-nowrap shrink-0">
+      <Clock className="w-3 h-3" />
+      Provisional
+    </span>
+  );
+}
+
 export const PactActiveTrackerView: React.FC<PactActiveTrackerViewProps> = ({
   campaigns,
   selectedCampaignId,
   onSelectCampaign,
   onStartNewPact,
 }) => {
-  const { goldenHealth, pactOutcomes, submitPactOutcome } = useCDP();
+  const {
+    goldenHealth,
+    pactOutcomes,
+    pactSettlements,
+    submitPactOutcome,
+    simulateLatePactEvent,
+    finalizePactWindow,
+    replayFromLakehouse,
+  } = useCDP();
   const [remedyTab, setRemedyTab] = useState<'rules' | 'audit' | 'makegood'>('rules');
   const [showPostbackTester, setShowPostbackTester] = useState(false);
-  const [postbackLoading, setPostbackLoading] = useState<'valid' | 'invalid' | null>(null);
+  const [postbackLoading, setPostbackLoading] = useState<'valid' | 'invalid' | 'late' | 'finalize' | 'replay' | null>(null);
   const [postbackResult, setPostbackResult] = useState<any>(null);
 
   const normalizedCampaigns = useMemo(
-    () => campaigns.map((c) => getNormalizedCampaign(c, pactOutcomes[c.id])),
-    [campaigns, pactOutcomes]
+    () => campaigns.map((c) => getNormalizedCampaign(c, pactOutcomes[c.id], pactSettlements[c.id])),
+    [campaigns, pactOutcomes, pactSettlements]
   );
 
   const selectedCampaign = useMemo(
@@ -274,6 +344,7 @@ export const PactActiveTrackerView: React.FC<PactActiveTrackerViewProps> = ({
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <StatusBadge status={selectedCampaign.status} />
+                  <AttributionStateBadge state={selectedCampaign.attributionState} />
                   <span className="text-sm font-semibold text-[#1E2229]">
                     {selectedCampaign.statusReason}
                   </span>
@@ -483,7 +554,7 @@ export const PactActiveTrackerView: React.FC<PactActiveTrackerViewProps> = ({
               </div>
             </div>
 
-            {/* Collapsible Golden Schema v1 Postback Tester */}
+            {/* Collapsible Attribution Settlement, Late-Arrival & Golden Schema Diagnostics */}
             <div className="rounded-xl border border-[#E2E8F0] bg-white overflow-hidden">
               <button
                 type="button"
@@ -493,10 +564,10 @@ export const PactActiveTrackerView: React.FC<PactActiveTrackerViewProps> = ({
               >
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-[#1E2229]">
-                    Test Golden Schema v1 Outcome Postback
+                    Attribution Window Controls, Late-Arrival Simulation &amp; Diagnostics
                   </div>
                   <div className="text-[11px] text-[#64748B] mt-0.5">
-                    Verify live normalization, consent eligibility gating, and Dead-Letter Queue quarantine.
+                    {selectedCampaign.lateEventsCount} late-arriving postbacks · {selectedCampaign.liveQuarantinedCount} quarantined · Status: {selectedCampaign.attributionState}
                   </div>
                 </div>
                 <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#1473E6] whitespace-nowrap shrink-0">
@@ -507,7 +578,84 @@ export const PactActiveTrackerView: React.FC<PactActiveTrackerViewProps> = ({
 
               {showPostbackTester && (
                 <div className="px-4 pb-4 pt-3 border-t border-[#E5E9F0] bg-[#FAFBFD] space-y-3">
-                  <div className="flex flex-wrap items-center gap-2.5">
+                  {/* Settlement & Late Arrival Demo Controls */}
+                  <div className="flex flex-wrap items-center gap-2 pb-2.5 border-b border-[#E5E9F0]">
+                    <button
+                      type="button"
+                      disabled={postbackLoading !== null}
+                      onClick={async () => {
+                        setPostbackLoading('late');
+                        try {
+                          const res = await simulateLatePactEvent({
+                            pactId: selectedCampaign.id,
+                            eventType: 'Purchase',
+                            delayMinutes: 360,
+                            amount: 165,
+                          });
+                          setPostbackResult({ ...res, _kind: 'late' });
+                        } finally {
+                          setPostbackLoading(null);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-[#CBD5E1] text-[#1E2229] hover:bg-slate-50 disabled:opacity-60 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Clock className="w-3.5 h-3.5 text-[#1473E6]" />
+                      <span>{postbackLoading === 'late' ? 'Simulating...' : 'Simulate Late-Arriving Outcome (-6h)'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={postbackLoading !== null || selectedCampaign.attributionState === 'Finalized'}
+                      onClick={async () => {
+                        setPostbackLoading('finalize');
+                        try {
+                          const res = await finalizePactWindow({
+                            pactId: selectedCampaign.id,
+                            targetVolume: selectedCampaign.targetVolume,
+                            baseActualVolume: selectedCampaign.baseActualVolume,
+                            makeGoodRateUsd: selectedCampaign.makeGoodRateUsd,
+                          });
+                          setPostbackResult({ ...res, _kind: 'finalize' });
+                        } finally {
+                          setPostbackLoading(null);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>
+                        {selectedCampaign.attributionState === 'Finalized'
+                          ? 'Attribution Window Finalized'
+                          : postbackLoading === 'finalize'
+                          ? 'Finalizing...'
+                          : 'Close Attribution Window & Finalize Make-Good'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={postbackLoading !== null}
+                      onClick={async () => {
+                        setPostbackLoading('replay');
+                        try {
+                          const res = await replayFromLakehouse({
+                            mode: 'dlq',
+                            pactId: selectedCampaign.id,
+                          });
+                          setPostbackResult({ ...res, _kind: 'replay' });
+                        } finally {
+                          setPostbackLoading(null);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-[#CBD5E1] text-[#334155] hover:bg-slate-50 disabled:opacity-60 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 text-[#1473E6]" />
+                      <span>{postbackLoading === 'replay' ? 'Replaying...' : 'Safe Idempotent Replay (DLQ)'}</span>
+                    </button>
+                  </div>
+
+                  {/* Golden Schema Postback Normalization & Quarantine Testers */}
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       disabled={postbackLoading !== null}
@@ -571,18 +719,26 @@ export const PactActiveTrackerView: React.FC<PactActiveTrackerViewProps> = ({
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
                         <span>
-                          {postbackResult.quarantined
+                          {postbackResult._kind === 'finalize'
+                            ? `Window Finalized · Make-Good Credit: $${postbackResult.settlement?.makeGoodCreditUsd?.toLocaleString() ?? 0}`
+                            : postbackResult._kind === 'replay'
+                            ? `Idempotent Replay Complete (${postbackResult.replayed ?? 0} replayed · ${postbackResult.deduplicated ?? 0} deduplicated · ${postbackResult.stillQuarantined ?? 0} still quarantined)`
+                            : postbackResult.quarantined
                             ? `Quarantined to DLQ (${postbackResult.errorCode || postbackResult.dlqItem?.errorCode || 'SCHEMA_VALIDATION_FAILED'})`
-                            : `Normalized & Verified (${postbackResult.goldenEvent?.schema_version || 'v1'})`}
+                            : `Normalized & Verified (${postbackResult.goldenEvent?.schema_version || 'v2'})`}
                         </span>
                         <span className="font-mono text-[11px] tabular-nums">
                           {postbackResult.goldenEvent?.user_key || postbackResult.dlqItem?.id || ''}
                         </span>
                       </div>
                       <div className="text-[11px]">
-                        {postbackResult.quarantined
+                        {postbackResult._kind === 'finalize'
+                          ? `Settled ${postbackResult.settlement?.verifiedOutcomeVolume?.toLocaleString()} / ${postbackResult.settlement?.targetVolume?.toLocaleString()} units cleanly.`
+                          : postbackResult._kind === 'replay'
+                          ? (postbackResult.details || []).slice(0, 2).join(' · ') || 'No pending quarantine records needed replay.'
+                          : postbackResult.quarantined
                           ? postbackResult.message || 'Invalid record isolated from PACT attainment metrics.'
-                          : `${postbackResult.goldenEvent?.event_type} · ${postbackResult.goldenEvent?.timestamp} · consent_verified=${String(postbackResult.goldenEvent?.consent_verified)}`}
+                          : `${postbackResult.goldenEvent?.event_type} · occurred ${postbackResult.goldenEvent?.occurred_at} · watermark=${postbackResult.goldenEvent?.watermark_status || 'on_time'}`}
                       </div>
                       {Array.isArray(postbackResult.validationErrors) && postbackResult.validationErrors.length > 0 && (
                         <ul className="list-disc pl-4 text-[11px] space-y-0.5">
@@ -859,10 +1015,13 @@ export const PactActiveTrackerView: React.FC<PactActiveTrackerViewProps> = ({
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-bold text-[#1E2229]">{camp.campaignName}</span>
                     <StatusBadge status={camp.status} />
+                    <AttributionStateBadge state={camp.attributionState} />
                   </div>
                   <div className="text-xs text-[#64748B] tabular-nums">
                     {camp.packName} · <strong className="text-[#334155]">{camp.outcomeType}</strong> ·{' '}
-                    {camp.daysRemaining}d left · {camp.consentPassRatePct}% consent-eligible
+                    {camp.attributionState === 'Finalized' ? 'Window Settled' : `${camp.daysRemaining}d left`} ·{' '}
+                    {camp.consentPassRatePct}% consent-eligible
+                    {camp.lateEventsCount > 0 ? ` · ${camp.lateEventsCount} late-arriving` : ''}
                     {camp.liveQuarantinedCount > 0 ? ` · ${camp.liveQuarantinedCount} quarantined` : ''}
                   </div>
                   {camp.status !== 'On Track' && (

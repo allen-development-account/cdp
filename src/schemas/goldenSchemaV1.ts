@@ -1,7 +1,63 @@
 export const GOLDEN_SCHEMA_VERSION = 'v1' as const;
-export type GoldenSchemaVersion = typeof GOLDEN_SCHEMA_VERSION;
+export const LATEST_GOLDEN_SCHEMA_VERSION = 'v2' as const;
+export type GoldenSchemaVersion = 'v1' | 'v1.1' | 'v2';
 
-export const SUPPORTED_GOLDEN_SCHEMA_VERSIONS: readonly string[] = ['v1', '1', '1.0', '1.0.0'];
+export const SUPPORTED_GOLDEN_SCHEMA_VERSIONS: readonly string[] = [
+  'v1',
+  'v1.1',
+  'v2',
+  '1',
+  '1.0',
+  '1.0.0',
+  '1.1',
+  '1.1.0',
+  '2',
+  '2.0',
+  '2.0.0',
+];
+
+export interface GoldenSchemaVersionMetadata {
+  version: GoldenSchemaVersion;
+  label: string;
+  releasedAt: string;
+  backwardCompatibleWith: GoldenSchemaVersion[];
+  summary: string;
+  addedCapabilities: string[];
+  keyFields: string[];
+}
+
+export const GOLDEN_SCHEMA_VERSIONS_METADATA: Record<
+  GoldenSchemaVersion,
+  GoldenSchemaVersionMetadata
+> = {
+  v1: {
+    version: 'v1',
+    label: 'v1 · Core Profile & PACT Contract',
+    releasedAt: '2026-11-01',
+    backwardCompatibleWith: [],
+    summary: 'Strict identity spine, standardized timestamps, consent verification, and PACT postback contracts.',
+    addedCapabilities: ['Identity Spine (user_key)', 'Consent Gate (consent_verified)', 'PACT Outcome Verification', 'Safe Extensions Map'],
+    keyFields: ['schema_version', 'user_key', 'identifiers.email', 'event_type', 'occurred_at', 'consent_verified', 'pact_id'],
+  },
+  'v1.1': {
+    version: 'v1.1',
+    label: 'v1.1 · Nullable Demographics & Alias Evolution',
+    releasedAt: '2026-11-20',
+    backwardCompatibleWith: ['v1'],
+    summary: 'Promotes nullable date_of_birth, gender, and loyalty_tier with cross-source provenance and alias mapping (dob -> date_of_birth).',
+    addedCapabilities: ['Nullable Optional Attributes', 'Source Alias Dictionary', 'Cross-Source Attribute Provenance', 'Age-Gated Eligibility Support'],
+    keyFields: ['date_of_birth (nullable)', 'gender (nullable)', 'loyalty_tier (nullable)', 'attribute_provenance', 'extensions'],
+  },
+  v2: {
+    version: 'v2',
+    label: 'v2 · Psychographics, TTL & Operational Watermarks',
+    releasedAt: '2026-12-09',
+    backwardCompatibleWith: ['v1', 'v1.1'],
+    summary: 'Adds TTL-governed psychographic traits, composite-key deduplication, occurred_at vs ingested_at watermarks, and topic verification rules.',
+    addedCapabilities: ['Psychographic Traits + TTL', 'Composite dedup_key', 'Late-Arrival Watermarks', 'Explicit Topic Registration'],
+    keyFields: ['occurred_at', 'ingested_at', 'dedup_key', 'watermark_status', 'psychographics[]'],
+  },
+};
 
 export const CANONICAL_CUSTOMER_TIERS = ['Bronze', 'Silver', 'Gold', 'Platinum', 'VIP'] as const;
 export type GoldenCustomerTier = (typeof CANONICAL_CUSTOMER_TIERS)[number];
@@ -40,6 +96,8 @@ export const CANONICAL_EVENT_TYPES_V1 = [
   'ConsentUpdate',
   'SupportTicket',
   'ProfileSync',
+  'QuizCompleted',
+  'PreferenceUpdated',
   // PACT Outcome & Attribution Signals
   'QualifiedLead',
   'SubscriptionStarted',
@@ -53,7 +111,27 @@ export const CANONICAL_EVENT_TYPES_V1 = [
 
 export type GoldenCanonicalEventType = (typeof CANONICAL_EVENT_TYPES_V1)[number] | `x_${string}` | `custom:${string}`;
 
-export type GoldenVerificationStatus = 'verified' | 'unverified_consent' | 'quarantined';
+export type GoldenVerificationStatus =
+  | 'verified'
+  | 'provisional'
+  | 'unverified_consent'
+  | 'unregistered_topic'
+  | 'quarantined';
+
+export type WatermarkStatus = 'on_time' | 'late_within_window' | 'outside_watermark';
+
+export interface GoldenPsychographicInput {
+  trait_key: string;
+  category: 'interests' | 'values' | 'lifestyle_habits' | 'attitudes' | 'motivations' | 'brand_affinities';
+  label: string;
+  value: string;
+  source: string;
+  confidence: number;
+  purpose: string;
+  consent_granted: boolean;
+  updated_at: string;
+  expires_at: string;
+}
 
 export interface GoldenCustomerProfileV1 {
   schema_version: GoldenSchemaVersion;
@@ -72,6 +150,9 @@ export interface GoldenCustomerProfileV1 {
     last_name?: string;
     city?: string;
     country?: string;
+    date_of_birth: string | null;
+    gender: string | null;
+    loyalty_tier: string | null;
     customer_tier: GoldenCustomerTier;
     total_spend: number;
     purchase_count?: number;
@@ -87,6 +168,7 @@ export interface GoldenCustomerProfileV1 {
     consent_timestamp: string;
     consent_source: string;
   };
+  psychographics?: GoldenPsychographicInput[];
   timestamps: {
     created_at: string;
     updated_at: string;
@@ -98,10 +180,15 @@ export interface GoldenCustomerProfileV1 {
 export interface GoldenEventAndPactOutcomeV1 {
   schema_version: GoldenSchemaVersion;
   event_id: string;
+  dedup_key: string;
   event_type: GoldenCanonicalEventType;
   pact_id?: string;
   user_key: string;
   timestamp: string;
+  occurred_at: string;
+  ingested_at: string;
+  is_late_arrival: boolean;
+  watermark_status: WatermarkStatus;
   verified: boolean;
   verification_status: GoldenVerificationStatus;
   consent_verified: boolean;
@@ -123,7 +210,8 @@ export interface GoldenValidationError {
     | 'INVALID_BOOLEAN_FLAG'
     | 'INVALID_CUSTOMER_TIER'
     | 'MISSING_PACT_ID'
-    | 'INVALID_IDENTIFIER_TYPE';
+    | 'INVALID_IDENTIFIER_TYPE'
+    | 'INVALID_DATE_OF_BIRTH';
   message: string;
 }
 
@@ -151,6 +239,9 @@ export interface PactOutcomeStats {
   verifiedCount: number;
   consentRejectedCount: number;
   quarantinedCount: number;
+  lateWithinWindowCount?: number;
+  outsideWatermarkCount?: number;
+  unregisteredBlockedCount?: number;
   totalValueUsd: number;
   lastVerifiedAt: string | null;
   recentEvents: GoldenEventAndPactOutcomeV1[];
@@ -160,11 +251,14 @@ export interface GoldenNormalizationResult {
   valid: boolean;
   schemaVersion: GoldenSchemaVersion;
   userKey: string;
+  dedupKey: string;
   identifiersFound: string[];
   validationErrors: GoldenValidationError[];
   quarantineCode?: string;
   quarantineReason?: string;
   normalizationNotes: string[];
+  aliasesApplied: string[];
+  psychographicsExtracted: GoldenPsychographicInput[];
   profile: GoldenCustomerProfileV1;
   event: GoldenEventAndPactOutcomeV1;
   /** Flattened canonical bridge object compatible with downstream CDP ingestion */
@@ -380,11 +474,77 @@ const EVENT_TYPE_ALIASES: Record<string, (typeof CANONICAL_EVENT_TYPES_V1)[numbe
   pactpostback: 'PactPostback',
   pact_postback: 'PactPostback',
   conversion: 'Purchase',
+  quiz_completed: 'QuizCompleted',
+  preference_updated: 'PreferenceUpdated',
 };
 
 const CANONICAL_EVENT_LOOKUP = new Map<string, (typeof CANONICAL_EVENT_TYPES_V1)[number]>(
   CANONICAL_EVENT_TYPES_V1.map((t) => [t.toLowerCase(), t])
 );
+
+const BUILT_IN_FIELD_ALIASES: Record<string, string> = {
+  dob: 'date_of_birth',
+  birth_date: 'date_of_birth',
+  birthdate: 'date_of_birth',
+  dateofbirth: 'date_of_birth',
+  sex: 'gender',
+  customer_gender: 'gender',
+  loyalty_level: 'loyalty_tier',
+  rewards_tier: 'loyalty_tier',
+  membership_tier: 'loyalty_tier',
+};
+
+function computeDeterministicDedupKey(
+  userKey: string,
+  eventType: string,
+  pactId: string,
+  occurredIso: string,
+  valueUsd: number
+): string {
+  const tsMs = Date.parse(occurredIso);
+  const minuteBucket = Number.isFinite(tsMs) ? Math.floor(tsMs / 60000) : 0;
+  const seed = `${userKey}|${eventType}|${pactId || 'none'}|${minuteBucket}|${valueUsd.toFixed(2)}`;
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `dk_${(hash >>> 0).toString(36)}_${minuteBucket.toString(36)}`;
+}
+
+function normalizeSchemaVersionTag(rawVersion?: string): { valid: boolean; version: GoldenSchemaVersion } {
+  if (!rawVersion) return { valid: true, version: GOLDEN_SCHEMA_VERSION };
+  const s = rawVersion.trim().toLowerCase();
+  if (s === 'v1' || s === '1' || s === '1.0' || s === '1.0.0') return { valid: true, version: 'v1' };
+  if (s === 'v1.1' || s === '1.1' || s === '1.1.0') return { valid: true, version: 'v1.1' };
+  if (s === 'v2' || s === '2' || s === '2.0' || s === '2.0.0') return { valid: true, version: 'v2' };
+  return { valid: false, version: GOLDEN_SCHEMA_VERSION };
+}
+
+function normalizeDateOfBirth(rawDob: unknown): { valid: boolean; value: string | null; wasNormalized: boolean } {
+  if (rawDob === undefined || rawDob === null) return { valid: true, value: null, wasNormalized: false };
+  const str = String(rawDob).trim();
+  if (!str || ['null', 'none', 'n/a', 'na', 'unknown', 'undefined'].includes(str.toLowerCase())) {
+    return { valid: true, value: null, wasNormalized: str !== '' };
+  }
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(str);
+  if (isoMatch) {
+    const dt = new Date(`${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}T00:00:00Z`);
+    if (!Number.isNaN(dt.getTime())) {
+      const normalized = dt.toISOString().slice(0, 10);
+      return { valid: true, value: normalized, wasNormalized: normalized !== str };
+    }
+  }
+  const parsed = Date.parse(str);
+  if (!Number.isNaN(parsed)) {
+    const dt = new Date(parsed);
+    const year = dt.getUTCFullYear();
+    if (year >= 1900 && year <= new Date().getUTCFullYear()) {
+      return { valid: true, value: dt.toISOString().slice(0, 10), wasNormalized: true };
+    }
+  }
+  return { valid: false, value: null, wasNormalized: false };
+}
 
 const KNOWN_RESERVED_FLAT_KEYS = new Set([
   'schema_version',
@@ -410,11 +570,31 @@ const KNOWN_RESERVED_FLAT_KEYS = new Set([
   'timestamp',
   'event_timestamp',
   'occurred_at',
+  'ingested_at',
   'created_at',
   'ts',
   'verified',
   'is_verified',
   'outcome_verified',
+  'date_of_birth',
+  'dateOfBirth',
+  'dob',
+  'birth_date',
+  'birthdate',
+  'gender',
+  'sex',
+  'customer_gender',
+  'loyalty_tier',
+  'loyaltyTier',
+  'loyalty_level',
+  'rewards_tier',
+  'psychographics',
+  'interests',
+  'values',
+  'lifestyle_habits',
+  'attitudes',
+  'motivations',
+  'brand_affinities',
   'email',
   'user_email',
   'userEmail',
@@ -758,11 +938,15 @@ export interface NormalizeGoldenContext {
   channel?: string;
   isPactPostback?: boolean;
   defaultConsentSource?: string;
+  defaultSchemaVersion?: GoldenSchemaVersion;
+  customAliases?: Record<string, string>;
+  watermarkGraceMinutes?: number;
+  unregisteredTopic?: boolean;
 }
 
 /**
  * Normalizes heterogeneous source payloads (Web SDK, Kafka, Vendor/Provider feeds,
- * PACT external postbacks, CSV/Excel adapted rows) into Canonical Golden Schema v1
+ * PACT external postbacks, CSV/Excel adapted rows) into Canonical Golden Schema (v1 / v1.1 / v2)
  * and enforces strict schema, type, enum, timestamp, and identity validation.
  */
 export function normalizeAndValidateGoldenRecord(
@@ -771,24 +955,42 @@ export function normalizeAndValidateGoldenRecord(
 ): GoldenNormalizationResult {
   const errors: GoldenValidationError[] = [];
   const notes: string[] = [];
+  const aliasesApplied: string[] = [];
 
-  const basePayload =
+  const rawMerged =
     rawInput?.payload && typeof rawInput.payload === 'object' && !Array.isArray(rawInput.payload)
       ? { ...rawInput.payload, ...rawInput }
       : { ...(rawInput || {}) };
 
+  // Apply built-in + custom alias mappings non-destructively before validation
+  const aliasMap: Record<string, string> = {
+    ...BUILT_IN_FIELD_ALIASES,
+    ...(context.customAliases || {}),
+  };
+  const basePayload: Record<string, any> = { ...rawMerged };
+  for (const [key, val] of Object.entries(rawMerged)) {
+    const targetCanonical = aliasMap[key] || aliasMap[key.toLowerCase()];
+    if (targetCanonical && basePayload[targetCanonical] === undefined && val !== undefined && val !== null && String(val).trim() !== '') {
+      basePayload[targetCanonical] = val;
+      aliasesApplied.push(`${key} -> ${targetCanonical}`);
+      notes.push(`Applied alias mapping: ${key} -> ${targetCanonical}`);
+    }
+  }
+
   const channel = firstNonEmpty(basePayload.channel, context.channel, 'Web SDK');
 
-  // 1. Version Validation (defaults safely to 'v1')
+  // 1. Version Validation (supports v1, v1.1, v2; defaults safely to context.defaultSchemaVersion || 'v1')
   const rawVersion = firstNonEmpty(basePayload.schema_version, basePayload.schemaVersion, basePayload.version);
-  if (rawVersion && !SUPPORTED_GOLDEN_SCHEMA_VERSIONS.includes(rawVersion.toLowerCase())) {
+  const versionCheck = normalizeSchemaVersionTag(rawVersion || context.defaultSchemaVersion);
+  const resolvedVersion: GoldenSchemaVersion = versionCheck.version;
+  if (rawVersion && !versionCheck.valid) {
     errors.push({
       field: 'schema_version',
       code: 'UNSUPPORTED_SCHEMA_VERSION',
-      message: `Unsupported Golden Schema version "${rawVersion}". Supported versions: v1.`,
+      message: `Unsupported Golden Schema version "${rawVersion}". Supported versions: v1, v1.1, v2.`,
     });
-  } else if (rawVersion && rawVersion !== 'v1') {
-    notes.push(`Normalized schema version "${rawVersion}" -> v1`);
+  } else if (rawVersion && rawVersion !== resolvedVersion) {
+    notes.push(`Normalized schema version "${rawVersion}" -> ${resolvedVersion}`);
   }
 
   // 2. Identity Extraction & Validation
@@ -1215,6 +1417,136 @@ export function normalizeAndValidateGoldenRecord(
     ? Math.max(0, Math.round(parseNonNegativeCurrencyOrNumber(loyaltyPointsRaw).value))
     : undefined;
 
+  // Optional / nullable demographics (never fabricate placeholder values)
+  const rawDob = firstDefined(
+    basePayload.date_of_birth,
+    basePayload.dateOfBirth,
+    basePayload.dob,
+    basePayload.birth_date,
+    basePayload.birthdate
+  );
+  const dobCheck = normalizeDateOfBirth(rawDob);
+  if (!dobCheck.valid) {
+    errors.push({
+      field: 'attributes.date_of_birth',
+      code: 'INVALID_DATE_OF_BIRTH',
+      message: `Invalid date_of_birth "${rawDob}". Expected YYYY-MM-DD or valid calendar date (or null when omitted).`,
+    });
+  } else if (dobCheck.wasNormalized && dobCheck.value) {
+    notes.push(`Normalized date_of_birth -> ${dobCheck.value}`);
+  }
+
+  const rawGender = firstNonEmpty(basePayload.gender, basePayload.sex, basePayload.customer_gender);
+  const normalizedGender: string | null =
+    rawGender && !['null', 'none', 'n/a', 'unknown'].includes(rawGender.toLowerCase())
+      ? rawGender
+      : null;
+
+  const rawLoyaltyTier = firstNonEmpty(
+    basePayload.loyalty_tier,
+    basePayload.loyaltyTier,
+    basePayload.loyalty_level,
+    basePayload.rewards_tier
+  );
+  const normalizedLoyaltyTier: string | null =
+    rawLoyaltyTier && !['null', 'none', 'n/a'].includes(rawLoyaltyTier.toLowerCase())
+      ? rawLoyaltyTier
+      : null;
+
+  const ingestedAt = new Date().toISOString();
+  const occurredMs = Date.parse(normalizedTimestamp);
+  const ingestedMs = Date.parse(ingestedAt);
+  const lateDeltaMinutes = Number.isFinite(occurredMs) ? Math.max(0, (ingestedMs - occurredMs) / 60000) : 0;
+  const watermarkGrace = context.watermarkGraceMinutes ?? 60 * 24 * 14; // default 14d attribution window
+  const isLateArrival = lateDeltaMinutes > 5;
+  const watermarkStatus: WatermarkStatus =
+    lateDeltaMinutes <= 5
+      ? 'on_time'
+      : lateDeltaMinutes <= watermarkGrace
+      ? 'late_within_window'
+      : 'outside_watermark';
+
+  if (watermarkStatus === 'late_within_window') {
+    notes.push(`Late-arriving event (${Math.round(lateDeltaMinutes)}m delay) accepted within attribution watermark`);
+  } else if (watermarkStatus === 'outside_watermark') {
+    notes.push(`Event occurred outside ${Math.round(watermarkGrace / 1440)}d attribution watermark`);
+  }
+
+  // Extract optional psychographic traits without ever failing partial records
+  const psychographicsExtracted: GoldenPsychographicInput[] = [];
+  const psychoConsentGranted = gdprCheck.value && !ccpaCheck.value;
+  const defaultExpiryIso = new Date(Date.now() + 90 * 86400000).toISOString();
+
+  if (Array.isArray(basePayload.psychographics)) {
+    for (const item of basePayload.psychographics) {
+      if (item && typeof item === 'object' && (item.label || item.value || item.trait_key)) {
+        const confNum = typeof item.confidence === 'number' ? Math.max(0, Math.min(1, item.confidence)) : 0.82;
+        const expCheck = item.expires_at ? normalizeIsoTimestamp(item.expires_at) : { valid: true, iso: defaultExpiryIso };
+        psychographicsExtracted.push({
+          trait_key: String(item.trait_key || item.traitKey || item.label || 'interest').toLowerCase().replace(/[^a-z0-9_]+/g, '_'),
+          category: (['interests', 'values', 'lifestyle_habits', 'attitudes', 'motivations', 'brand_affinities'].includes(item.category)
+            ? item.category
+            : 'interests'),
+          label: String(item.label || item.value || item.trait_key),
+          value: String(item.value || item.label || 'Active'),
+          source: String(item.source || channel),
+          confidence: confNum,
+          purpose: String(item.purpose || 'PACT Audience Personalization'),
+          consent_granted: item.consent_granted !== undefined ? Boolean(item.consent_granted) && psychoConsentGranted : psychoConsentGranted,
+          updated_at: normalizedTimestamp,
+          expires_at: expCheck.valid ? expCheck.iso : defaultExpiryIso,
+        });
+      }
+    }
+  } else {
+    const categoriesMap: Array<[string, GoldenPsychographicInput['category']]> = [
+      ['interests', 'interests'],
+      ['values', 'values'],
+      ['lifestyle_habits', 'lifestyle_habits'],
+      ['attitudes', 'attitudes'],
+      ['motivations', 'motivations'],
+      ['brand_affinities', 'brand_affinities'],
+    ];
+    for (const [key, cat] of categoriesMap) {
+      const val = basePayload[key];
+      if (Array.isArray(val)) {
+        for (const entry of val) {
+          const label = String(entry || '').trim();
+          if (!label) continue;
+          psychographicsExtracted.push({
+            trait_key: `${cat}_${label.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+            category: cat,
+            label,
+            value: label,
+            source: channel,
+            confidence: 0.85,
+            purpose: 'PACT Audience Targeting',
+            consent_granted: psychoConsentGranted,
+            updated_at: normalizedTimestamp,
+            expires_at: defaultExpiryIso,
+          });
+        }
+      } else if (typeof val === 'string' && val.trim()) {
+        for (const entry of val.split(',')) {
+          const label = entry.trim();
+          if (!label) continue;
+          psychographicsExtracted.push({
+            trait_key: `${cat}_${label.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+            category: cat,
+            label,
+            value: label,
+            source: channel,
+            confidence: 0.8,
+            purpose: 'PACT Audience Targeting',
+            consent_granted: psychoConsentGranted,
+            updated_at: normalizedTimestamp,
+            expires_at: defaultExpiryIso,
+          });
+        }
+      }
+    }
+  }
+
   // Gather safe extension fields without failing or dropping forward-compatible attributes
   const extensions: Record<string, any> = {
     ...(basePayload.extensions && typeof basePayload.extensions === 'object' && !Array.isArray(basePayload.extensions)
@@ -1246,6 +1578,14 @@ export function normalizeAndValidateGoldenRecord(
     basePayload.messageId
   ) || `evt_gs_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 
+  const dedupKey = computeDeterministicDedupKey(
+    userKey || 'anon',
+    eventTypeCheck.eventType,
+    pactId,
+    normalizedTimestamp,
+    spendCheck.value
+  );
+
   const consentSource = firstNonEmpty(
     basePayload.consent_source,
     nestedConsent.consent_source,
@@ -1258,8 +1598,16 @@ export function normalizeAndValidateGoldenRecord(
   );
   const consentTimestamp = consentTsCheck.valid ? consentTsCheck.iso : normalizedTimestamp;
 
+  const finalVerificationStatus: GoldenVerificationStatus = !isValid
+    ? 'quarantined'
+    : context.unregisteredTopic
+    ? 'unregistered_topic'
+    : !consentVerified
+    ? 'unverified_consent'
+    : verificationStatus;
+
   const profile: GoldenCustomerProfileV1 = {
-    schema_version: GOLDEN_SCHEMA_VERSION,
+    schema_version: resolvedVersion,
     ...(firstNonEmpty(basePayload.profile_id, basePayload.profileId)
       ? { profile_id: firstNonEmpty(basePayload.profile_id, basePayload.profileId) }
       : {}),
@@ -1277,6 +1625,9 @@ export function normalizeAndValidateGoldenRecord(
       ...(lastName ? { last_name: lastName } : {}),
       ...(city ? { city } : {}),
       ...(country ? { country } : {}),
+      date_of_birth: dobCheck.value,
+      gender: normalizedGender,
+      loyalty_tier: normalizedLoyaltyTier,
       customer_tier: computedTier,
       total_spend: Number(spendCheck.value.toFixed(2)),
       ...(purchaseCount !== undefined ? { purchase_count: purchaseCount } : {}),
@@ -1292,23 +1643,29 @@ export function normalizeAndValidateGoldenRecord(
       consent_timestamp: consentTimestamp,
       consent_source: consentSource,
     },
+    ...(psychographicsExtracted.length > 0 ? { psychographics: psychographicsExtracted } : {}),
     timestamps: {
       created_at: normalizedTimestamp,
-      updated_at: new Date().toISOString(),
+      updated_at: ingestedAt,
       last_active_at: normalizedTimestamp,
     },
     extensions,
   };
 
   const event: GoldenEventAndPactOutcomeV1 = {
-    schema_version: GOLDEN_SCHEMA_VERSION,
+    schema_version: resolvedVersion,
     event_id: eventId,
+    dedup_key: dedupKey,
     event_type: eventTypeCheck.eventType,
     ...(pactId ? { pact_id: pactId } : {}),
     user_key: userKey,
     timestamp: normalizedTimestamp,
-    verified: effectiveVerified,
-    verification_status: verificationStatus,
+    occurred_at: normalizedTimestamp,
+    ingested_at: ingestedAt,
+    is_late_arrival: isLateArrival,
+    watermark_status: watermarkStatus,
+    verified: effectiveVerified && !context.unregisteredTopic && watermarkStatus !== 'outside_watermark',
+    verification_status: finalVerificationStatus,
     consent_verified: consentVerified,
     channel,
     value_usd: Number(spendCheck.value.toFixed(2)),
@@ -1320,16 +1677,24 @@ export function normalizeAndValidateGoldenRecord(
 
   const normalizedFlat: Record<string, any> = {
     ...basePayload,
-    schema_version: GOLDEN_SCHEMA_VERSION,
+    schema_version: resolvedVersion,
     event_id: eventId,
+    dedup_key: dedupKey,
     event_type: eventTypeCheck.eventType,
     eventType: eventTypeCheck.eventType,
     timestamp: normalizedTimestamp,
+    occurred_at: normalizedTimestamp,
+    ingested_at: ingestedAt,
+    is_late_arrival: isLateArrival,
+    watermark_status: watermarkStatus,
     user_key: userKey,
     ...(pactId ? { pact_id: pactId } : {}),
-    verified: effectiveVerified,
-    verification_status: verificationStatus,
+    verified: event.verified,
+    verification_status: finalVerificationStatus,
     consent_verified: consentVerified,
+    date_of_birth: dobCheck.value,
+    gender: normalizedGender,
+    loyalty_tier: normalizedLoyaltyTier,
     ...(email ? { email, customer_email: email } : {}),
     ...(phone ? { phone, contact_phone: phone } : {}),
     ...(crmId ? { crmId, crm_id: crmId } : {}),
@@ -1350,9 +1715,10 @@ export function normalizeAndValidateGoldenRecord(
     ccpa_opt_out: ccpaCheck.value,
     marketing_email_consent: emailMktCheck.value,
     third_party_sharing_consent: sharingCheck.value,
+    ...(psychographicsExtracted.length > 0 ? { psychographics: psychographicsExtracted } : {}),
     extensible_traits: {
       ...extensions,
-      golden_schema_version: GOLDEN_SCHEMA_VERSION,
+      golden_schema_version: resolvedVersion,
       user_key: userKey,
       ...(pactId ? { pact_id: pactId } : {}),
     },
@@ -1360,14 +1726,17 @@ export function normalizeAndValidateGoldenRecord(
 
   const primaryError = errors[0];
   return {
-    valid: isValid,
-    schemaVersion: GOLDEN_SCHEMA_VERSION,
+    valid: errors.length === 0,
+    schemaVersion: resolvedVersion,
     userKey,
+    dedupKey,
     identifiersFound,
     validationErrors: errors,
     quarantineCode: primaryError?.code,
     quarantineReason: errors.length > 0 ? errors.map((e) => `${e.field}: ${e.message}`).join(' | ') : undefined,
     normalizationNotes: notes,
+    aliasesApplied,
+    psychographicsExtracted,
     profile,
     event,
     normalizedFlat,

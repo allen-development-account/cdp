@@ -9,11 +9,14 @@ import {
   Layers,
   Lock,
   Rocket,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Tag,
   TrendingUp,
   Users,
 } from 'lucide-react';
+import { PactEligibilityReport, useCDP } from '../../context/CDPContext';
 import {
   PactAudiencePack,
   PactCampaignRecord,
@@ -27,13 +30,13 @@ import {
 } from './PactFeasibilityVerifier';
 
 interface GuaranteeWizardAnswers {
-  buyerName: string;
-  buyerRole: string;
   companyName: string;
   businessType: string;
   primaryGoal: string;
   selectedPackId: string;
   region: string;
+  psychographicTags: string[];
+  requiresDateOfBirth: boolean;
   outcomeType: PactOutcomeType;
   targetVolume: number;
   durationDays: 14 | 30 | 60;
@@ -51,6 +54,14 @@ const BUSINESS_TYPES = [
   'Financial Services',
   'Travel & Hospitality',
   'Media & Agency',
+];
+
+const PSYCHOGRAPHIC_FILTER_OPTIONS = [
+  { tag: 'Eco-Conscious', hint: 'Values · Sustainability' },
+  { tag: 'Tech Early Adopters', hint: 'Interests · Smart & Edge Tech' },
+  { tag: 'Value Seekers', hint: 'Motivations · Bundles & Deals' },
+  { tag: 'Wellness & Outdoor', hint: 'Lifestyle · Health & Gear' },
+  { tag: 'Luxury & VIP', hint: 'Affinities · Premium Tiers' },
 ];
 
 const BUSINESS_PACK_RULES: Record<
@@ -188,13 +199,13 @@ const CONVERSION_SIGNALS = [
 ];
 
 const DEMO_ANSWERS: GuaranteeWizardAnswers = {
-  buyerName: 'Sarah Jenkins',
-  buyerRole: 'Growth Marketing Lead',
   companyName: 'UrbanCart Retail',
   businessType: 'Retail & E-Commerce',
   primaryGoal: 'Find New Customers',
   selectedPackId: 'pack_weekend_grocery',
   region: 'United States',
+  psychographicTags: ['Eco-Conscious'],
+  requiresDateOfBirth: true,
   outcomeType: 'Reach Guarantee',
   targetVolume: 42000,
   durationDays: 30,
@@ -206,13 +217,13 @@ const DEMO_ANSWERS: GuaranteeWizardAnswers = {
 };
 
 const BLANK_ANSWERS: GuaranteeWizardAnswers = {
-  buyerName: '',
-  buyerRole: '',
   companyName: '',
   businessType: 'Retail & E-Commerce',
   primaryGoal: '',
   selectedPackId: '',
   region: 'United States',
+  psychographicTags: [],
+  requiresDateOfBirth: false,
   outcomeType: 'Reach Guarantee',
   targetVolume: 42000,
   durationDays: 30,
@@ -243,6 +254,10 @@ export interface PactGuaranteeCompletionPayload {
   conversionSignal: string;
   eligibleProfilesActivated: number;
   guaranteeClause: string;
+  psychographicTags: string[];
+  requiresDateOfBirth: boolean;
+  excludedCount: number;
+  excludedBreakdown: Array<{ reason: string; count: number }>;
 }
 
 interface PactBuyerOnboardingWizardProps {
@@ -266,12 +281,17 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
   onOpenActivePacts,
   onOpenAdminPanel,
 }) => {
-  const [step, setStep] = useState<1 | 2 | 3 | 4 | 5 | 6>(1);
+  const { evaluatePactEligibility } = useCDP();
+
+  const [step, setStep] = useState<1 | 2 | 3>(1);
   const [isCompleted, setIsCompleted] = useState(false);
   const [createdCampaignId, setCreatedCampaignId] = useState<string | undefined>(undefined);
+  const [showFeasibilityDrawer, setShowFeasibilityDrawer] = useState(false);
   const [showSlaAccordion, setShowSlaAccordion] = useState(false);
   const [showAllPacks, setShowAllPacks] = useState(false);
-  const [feasibilityPhase, setFeasibilityPhase] = useState<'idle' | 'checking' | 'result'>('idle');
+  const [feasibilityPhase, setFeasibilityPhase] = useState<'idle' | 'checking' | 'result'>('result');
+  const [eligibilityReport, setEligibilityReport] = useState<PactEligibilityReport | null>(null);
+  const [eligibilityLoading, setEligibilityLoading] = useState(false);
 
   const [answers, setAnswers] = useState<GuaranteeWizardAnswers>(
     demoDataOn ? DEMO_ANSWERS : BLANK_ANSWERS
@@ -280,9 +300,10 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
   useEffect(() => {
     setIsCompleted(false);
     setStep(1);
+    setShowFeasibilityDrawer(false);
     setShowSlaAccordion(false);
     setShowAllPacks(false);
-    setFeasibilityPhase('idle');
+    setFeasibilityPhase('result');
     setAnswers(demoDataOn ? DEMO_ANSWERS : BLANK_ANSWERS);
   }, [demoDataOn]);
 
@@ -296,9 +317,7 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
     return [...base].sort((a, b) => {
       const idxA = rule.priorityPackIds.indexOf(a.id);
       const idxB = rule.priorityPackIds.indexOf(b.id);
-      const scoreA = idxA === -1 ? 99 : idxA;
-      const scoreB = idxB === -1 ? 99 : idxB;
-      return scoreA - scoreB;
+      return (idxA === -1 ? 99 : idxA) - (idxB === -1 ? 99 : idxB);
     });
   }, [packs, answers.businessType]);
 
@@ -317,7 +336,45 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
     return OUTCOME_CARDS.find((c) => c.type === answers.outcomeType) || OUTCOME_CARDS[0];
   }, [answers.outcomeType]);
 
+  // Evaluate live Golden Schema eligibility via backend whenever audience / psychographic filters change
+  useEffect(() => {
+    if (!selectedPack) {
+      setEligibilityReport(null);
+      return;
+    }
+    let cancelled = false;
+    setEligibilityLoading(true);
+    evaluatePactEligibility({
+      packId: selectedPack.id,
+      packAudienceCount: selectedPack.audienceCount,
+      requiresDateOfBirth: answers.requiresDateOfBirth,
+      minAge: 21,
+      psychographicTags: answers.psychographicTags,
+    })
+      .then((res) => {
+        if (!cancelled) setEligibilityReport(res);
+      })
+      .catch(() => {
+        if (!cancelled) setEligibilityReport(null);
+      })
+      .finally(() => {
+        if (!cancelled) setEligibilityLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    selectedPack,
+    answers.requiresDateOfBirth,
+    answers.psychographicTags,
+    evaluatePactEligibility,
+  ]);
+
   const matchPreviewCount = useMemo(() => {
+    if (eligibilityReport && typeof eligibilityReport.eligibleCount === 'number') {
+      return eligibilityReport.eligibleCount;
+    }
     if (!selectedPack) return 0;
     const regionMultiplier =
       answers.region === 'United States'
@@ -327,9 +384,8 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
         : answers.region === 'India'
         ? 0.24
         : 0.34;
-    const raw = Math.round(selectedPack.audienceCount * regionMultiplier);
-    return Math.max(12000, Math.round(raw / 1000) * 1000);
-  }, [selectedPack, answers.region]);
+    return Math.max(12000, Math.round((selectedPack.audienceCount * regionMultiplier) / 1000) * 1000);
+  }, [eligibilityReport, selectedPack, answers.region]);
 
   const guaranteeEconomics = useMemo(() => {
     const durationMultiplier =
@@ -381,42 +437,6 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
     return `Guaranteed: ${answers.targetVolume.toLocaleString()} ${outcomeConfig.unitLabel} within ${answers.durationDays} days. Shortfalls auto-credit at ${rateLabel}.`;
   }, [answers.targetVolume, answers.durationDays, outcomeConfig]);
 
-  const handleSelectGoal = (goal: (typeof BUYER_GOALS)[number]) => {
-    setAnswers((prev) => ({
-      ...prev,
-      primaryGoal: goal.label,
-      outcomeType: goal.recommendedOutcome,
-      targetVolume: goal.defaultVolume,
-    }));
-  };
-
-  const handleSelectOutcome = (card: (typeof OUTCOME_CARDS)[number]) => {
-    setAnswers((prev) => ({
-      ...prev,
-      outcomeType: card.type,
-      targetVolume: card.presets[1],
-      conversionSignal:
-        card.type === 'Reach Guarantee'
-          ? 'Ad Platform Verified Reach'
-          : card.type === 'Action Guarantee'
-          ? 'CDP Loyalty Webhook'
-          : 'Web SDK Purchase Event',
-    }));
-  };
-
-  const toggleDestination = (dest: string) => {
-    setAnswers((prev) => {
-      if (dest === 'CDP Segments') return prev;
-      const exists = prev.deliveryTargets.includes(dest);
-      return {
-        ...prev,
-        deliveryTargets: exists
-          ? prev.deliveryTargets.filter((d) => d !== dest)
-          : [...prev.deliveryTargets, dest],
-      };
-    });
-  };
-
   const feasibilityAnalysis = useMemo(() => {
     if (!selectedPack) return null;
     return evaluateHistoricFeasibility({
@@ -448,44 +468,93 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
     campaigns,
   ]);
 
+  const handleSelectGoal = (goal: (typeof BUYER_GOALS)[number]) => {
+    setAnswers((prev) => ({
+      ...prev,
+      primaryGoal: goal.label,
+      outcomeType: goal.recommendedOutcome,
+      targetVolume: goal.defaultVolume,
+      conversionSignal:
+        goal.recommendedOutcome === 'Reach Guarantee'
+          ? 'Ad Platform Verified Reach'
+          : goal.recommendedOutcome === 'Action Guarantee'
+          ? 'CDP Loyalty Webhook'
+          : 'Web SDK Purchase Event',
+    }));
+  };
+
+  const handleSelectOutcome = (card: (typeof OUTCOME_CARDS)[number]) => {
+    setAnswers((prev) => ({
+      ...prev,
+      outcomeType: card.type,
+      targetVolume: card.presets[1],
+      conversionSignal:
+        card.type === 'Reach Guarantee'
+          ? 'Ad Platform Verified Reach'
+          : card.type === 'Action Guarantee'
+          ? 'CDP Loyalty Webhook'
+          : 'Web SDK Purchase Event',
+    }));
+  };
+
+  const togglePsychographicTag = (tag: string) => {
+    setAnswers((prev) => ({
+      ...prev,
+      psychographicTags: prev.psychographicTags.includes(tag)
+        ? prev.psychographicTags.filter((t) => t !== tag)
+        : [...prev.psychographicTags, tag],
+    }));
+  };
+
+  const toggleDestination = (dest: string) => {
+    setAnswers((prev) => {
+      if (dest === 'CDP Segments') return prev;
+      const exists = prev.deliveryTargets.includes(dest);
+      return {
+        ...prev,
+        deliveryTargets: exists
+          ? prev.deliveryTargets.filter((d) => d !== dest)
+          : [...prev.deliveryTargets, dest],
+      };
+    });
+  };
+
   const handleCompleteFeasibilityCheck = useCallback(() => {
     setFeasibilityPhase('result');
   }, []);
 
-  const handleApplyFeasibleTarget = (newTarget: number) => {
-    setAnswers((prev) => ({ ...prev, targetVolume: newTarget }));
-    setFeasibilityPhase('checking');
+  const canProceedStep1 =
+    answers.primaryGoal.length > 0 &&
+    answers.companyName.trim().length > 0 &&
+    answers.targetVolume > 0;
+  const canProceedStep2 = Boolean(selectedPack);
+  const canLaunchStep3 =
+    Boolean(selectedPack) &&
+    answers.campaignName.trim().length > 0 &&
+    (feasibilityAnalysis === null || feasibilityAnalysis.verdict !== 'infeasible');
+
+  const handleGoToStep2 = () => {
+    const isCurrentRelevant = relevantPacks.some((p) => p.id === answers.selectedPackId);
+    const defaultPack = !isCurrentRelevant && relevantPacks[0] ? relevantPacks[0] : selectedPack;
+    setAnswers((p) => ({
+      ...p,
+      selectedPackId: p.selectedPackId || defaultPack?.id || '',
+      requiresDateOfBirth: defaultPack?.requiresDateOfBirth ?? p.requiresDateOfBirth,
+    }));
+    setStep(2);
   };
 
-  const handleExtendDuration = (newDuration: 60) => {
-    setAnswers((prev) => ({ ...prev, durationDays: newDuration }));
-    setFeasibilityPhase('checking');
-  };
-
-  const goToStep5Feasibility = () => {
+  const handleGoToStep3 = () => {
     const fallbackName =
       answers.campaignName.trim() ||
       `${answers.companyName || 'My Brand'} — ${answers.outcomeType}`;
     setAnswers((prev) => ({
       ...prev,
-      selectedPackId: prev.selectedPackId || selectedPack?.id || '',
       campaignName: fallbackName,
     }));
-    setFeasibilityPhase('checking');
-    setStep(5);
+    setFeasibilityPhase('result');
+    setStep(3);
   };
-
-  const canProceedStep1 = answers.primaryGoal.length > 0;
-  const canProceedStep2 =
-    answers.companyName.trim().length > 0 && answers.businessType.length > 0;
-  const canProceedStep3 = Boolean(selectedPack);
-  const canProceedStep4 = answers.targetVolume > 0;
-  const isFeasibilityPassing =
-    feasibilityPhase === 'result' &&
-    feasibilityAnalysis !== null &&
-    feasibilityAnalysis.verdict !== 'infeasible';
-  const canActivateStep6 =
-    Boolean(selectedPack) && answers.campaignName.trim().length > 0 && isFeasibilityPassing;
 
   const handleActivatePact = () => {
     if (!selectedPack) return;
@@ -509,18 +578,19 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
       conversionSignal: answers.conversionSignal,
       eligibleProfilesActivated: matchPreviewCount,
       guaranteeClause: plainEnglishClause,
+      psychographicTags: answers.psychographicTags,
+      requiresDateOfBirth: answers.requiresDateOfBirth,
+      excludedCount: eligibilityReport?.excludedCount || 0,
+      excludedBreakdown: eligibilityReport?.breakdown || [],
     });
     if (typeof newId === 'string') setCreatedCampaignId(newId);
     setIsCompleted(true);
   };
 
   const wizardSteps = [
-    { num: 1 as const, label: 'Goal' },
-    { num: 2 as const, label: 'About You' },
-    { num: 3 as const, label: 'Audience' },
-    { num: 4 as const, label: 'Guarantee' },
-    { num: 5 as const, label: 'Feasibility' },
-    { num: 6 as const, label: 'Launch' },
+    { num: 1 as const, label: '1. Goal & Budget' },
+    { num: 2 as const, label: '2. Data & Audience' },
+    { num: 3 as const, label: '3. Guarantee & Launch' },
   ];
 
   // ================= COMPLETION VIEW =================
@@ -535,7 +605,7 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
             Outcome-Guaranteed PACT Activated
           </div>
           <h2 className="text-2xl font-bold text-[#1E2229]">
-            Live Guarantee Active for {answers.companyName || answers.buyerName}!
+            Live Guarantee Active for {answers.companyName}!
           </h2>
           <p className="text-sm text-[#475569] max-w-xl mx-auto">{plainEnglishClause}</p>
         </div>
@@ -549,17 +619,18 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
             <div className="text-[11px] text-[#64748B]">{outcomeConfig.unitLabel}</div>
           </div>
           <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-3.5">
-            <div className="text-[11px] text-[#64748B]">Committed Budget</div>
+            <div className="text-[11px] text-[#64748B]">Committed Escrow</div>
             <div className="text-lg font-bold text-[#1E2229] tabular-nums">
               ${guaranteeEconomics.totalBudget.toLocaleString()}
             </div>
-            <div className="text-[11px] text-[#64748B]">{answers.durationDays}-day escrow</div>
+            <div className="text-[11px] text-[#64748B]">Provisional ({answers.durationDays}d window)</div>
           </div>
           <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-3.5">
-            <div className="text-[11px] text-[#64748B]">Destinations</div>
-            <div className="text-xs font-bold text-[#1E2229] mt-1">
-              {answers.deliveryTargets.join(', ')}
+            <div className="text-[11px] text-[#64748B]">Eligible Audience</div>
+            <div className="text-lg font-bold text-emerald-700 tabular-nums">
+              {matchPreviewCount.toLocaleString()}
             </div>
+            <div className="text-[11px] text-[#64748B]">Consent verified</div>
           </div>
         </div>
 
@@ -567,7 +638,7 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
           <button
             type="button"
             onClick={() => onOpenActivePacts(createdCampaignId)}
-            className="px-4 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            className="px-4 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
           >
             <TrendingUp className="w-4 h-4" />
             <span>Open Live Outcome Tracker</span>
@@ -575,7 +646,7 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
           <button
             type="button"
             onClick={onOpenCdpSegments}
-            className="px-4 py-2.5 bg-white hover:bg-slate-50 text-[#334155] border border-[#CBD5E1] text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            className="px-4 py-2.5 bg-white hover:bg-slate-50 text-[#334155] border border-[#CBD5E1] text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Layers className="w-4 h-4 text-[#1473E6]" />
             <span>Open CDP Segment</span>
@@ -586,7 +657,7 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
               setIsCompleted(false);
               setStep(1);
             }}
-            className="px-4 py-2.5 text-xs font-semibold text-[#64748B] hover:text-[#1E2229] cursor-pointer"
+            className="px-4 py-2.5 text-xs font-semibold text-[#64748B] hover:text-[#1E2229] cursor-pointer whitespace-nowrap"
           >
             Create Another PACT
           </button>
@@ -597,7 +668,7 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
 
   return (
     <div className="space-y-5">
-      {/* HERO BANNER + CLEAN 6-STEP PROGRESS STRIP */}
+      {/* HERO BANNER + CLEAN 3-STEP PROGRESS STRIP */}
       <div className="bg-white rounded-2xl border border-[#E1E5EA] shadow-2xs overflow-hidden">
         <div className="bg-gradient-to-r from-[#1473E6] via-[#0F58B8] to-[#0A3D82] px-6 py-5 text-white">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -607,19 +678,19 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
                 <span>Outcome-Guaranteed Data Exchange · PACT</span>
               </div>
               <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
-                Set Up Your Guaranteed Data PACT
+                Set Up Your Guaranteed Data PACT in 3 Simple Steps
               </h1>
             </div>
             <div className="bg-white/10 border border-white/20 rounded-xl px-4 py-2 text-center shrink-0">
-              <div className="text-[11px] text-blue-100">Progress</div>
-              <div className="text-lg font-bold text-white tabular-nums">Step {step} of 6</div>
+              <div className="text-[11px] text-blue-100">Guided Flow</div>
+              <div className="text-lg font-bold text-white tabular-nums">Step {step} of 3</div>
             </div>
           </div>
         </div>
 
-        {/* Clean 6-Step Non-Truncated Stepper */}
+        {/* Clean 3-Step Horizontal Stepper */}
         <div className="px-5 py-3 bg-[#F8FAFC] border-t border-[#E5E9F0]">
-          <div className="grid grid-cols-3 lg:grid-cols-6 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             {wizardSteps.map((s) => {
               const isCurrent = step === s.num;
               const isPast = step > s.num;
@@ -628,10 +699,10 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
                   key={s.num}
                   type="button"
                   onClick={() => {
-                    if (isPast) setStep(s.num);
+                    if (isPast || isCurrent) setStep(s.num);
                   }}
                   disabled={!isPast && !isCurrent}
-                  className={`flex items-center gap-2 px-2.5 py-2 rounded-lg text-left transition-all ${
+                  className={`flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-left transition-all ${
                     isCurrent
                       ? 'bg-white border border-[#1473E6] shadow-2xs text-[#1473E6] cursor-default'
                       : isPast
@@ -660,23 +731,70 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
 
       {/* FOCUSED STEP WORKSPACE */}
       <div className="bg-white rounded-2xl border border-[#E1E5EA] shadow-2xs overflow-hidden">
-          {/* ================= STEP 1: CAMPAIGN GOAL ================= */}
-          {step === 1 && (
-            <div>
-              <div className="bg-gradient-to-r from-[#06152B] via-[#0B2954] to-[#1259B8] px-6 sm:px-7 py-5 text-white border-b border-[#1E3A8A]/25">
-                <div className="text-xs font-bold uppercase tracking-wider text-sky-300">
-                  Step 1 · Campaign Goal
+        {/* ================= STEP 1: GOAL & BUDGET ================= */}
+        {step === 1 && (
+          <div>
+            <div className="bg-gradient-to-r from-[#06152B] via-[#0B2954] to-[#1259B8] px-6 sm:px-7 py-5 text-white border-b border-[#1E3A8A]/25">
+              <div className="text-xs font-bold uppercase tracking-wider text-sky-300">
+                Step 1 · Goal &amp; Budget
+              </div>
+              <h2 className="text-lg sm:text-xl font-bold text-white mt-0.5">
+                Choose your campaign goal and guaranteed outcome volume
+              </h2>
+              <p className="text-xs text-blue-100/90 mt-1">
+                Tell us your brand and target result—you only pay full price when verified outcomes deliver.
+              </p>
+            </div>
+
+            <div className="p-6 sm:p-7 space-y-6">
+              {/* Brand & Category */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-[#0A2540] mb-1.5">
+                    Company / Brand Name <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={answers.companyName}
+                    onChange={(e) => setAnswers((p) => ({ ...p, companyName: e.target.value }))}
+                    placeholder="e.g., UrbanCart Retail"
+                    className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#CBD5E1] focus:outline-none focus:border-[#1473E6]"
+                  />
                 </div>
-                <h2 className="text-lg sm:text-xl font-bold text-white mt-0.5">
-                  What is your main goal for this data pact?
-                </h2>
-                <p className="text-xs text-blue-100/90 mt-1">
-                  Pick one primary objective—we&apos;ll pre-select the best outcome guarantee in Step 4.
-                </p>
+                <div>
+                  <label className="block text-xs font-bold text-[#0A2540] mb-1.5">
+                    Business Category
+                  </label>
+                  <select
+                    value={answers.businessType}
+                    onChange={(e) => {
+                      const nextBiz = e.target.value;
+                      const rule = BUSINESS_PACK_RULES[nextBiz];
+                      const nextBest =
+                        packs.find((p) => rule?.priorityPackIds.includes(p.id)) ||
+                        packs.find((p) => rule?.categories.includes(p.category)) ||
+                        packs[0];
+                      setAnswers((p) => ({
+                        ...p,
+                        businessType: nextBiz,
+                        selectedPackId: nextBest ? nextBest.id : p.selectedPackId,
+                      }));
+                    }}
+                    className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#CBD5E1] bg-white focus:outline-none focus:border-[#1473E6]"
+                  >
+                    {BUSINESS_TYPES.map((type) => (
+                      <option key={type} value={type}>
+                        {type}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
-              <div className="p-6 sm:p-7 space-y-6">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              {/* Primary Goal */}
+              <div>
+                <div className="text-xs font-bold text-[#0A2540] mb-2">Primary Campaign Goal</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {BUYER_GOALS.map((goal) => {
                     const selected = answers.primaryGoal === goal.label;
                     return (
@@ -684,363 +802,61 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
                         key={goal.label}
                         type="button"
                         onClick={() => handleSelectGoal(goal)}
-                        className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
+                        className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
                           selected
                             ? 'bg-[#EFF6FF] border-[#1473E6] ring-1 ring-[#1473E6]/20'
                             : 'bg-white border-[#E2E8F0] hover:border-[#94A3B8]'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span
-                            className={`text-sm font-bold ${
-                              selected ? 'text-[#1473E6]' : 'text-[#1E2229]'
-                            }`}
-                          >
+                          <span className={`text-sm font-bold ${selected ? 'text-[#1473E6]' : 'text-[#1E2229]'}`}>
                             {goal.label}
                           </span>
                           {selected && <CheckCircle2 className="w-4 h-4 text-[#1473E6] shrink-0" />}
                         </div>
-                        <p className="text-xs text-[#64748B] mt-1.5 leading-relaxed">{goal.hint}</p>
+                        <p className="text-xs text-[#64748B] mt-1">{goal.hint}</p>
                       </button>
                     );
                   })}
                 </div>
-
-                <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-between">
-                  <span className="text-xs font-medium text-[#64748B]">Step 1 of 6</span>
-                  <button
-                    type="button"
-                    disabled={!canProceedStep1}
-                    onClick={() => setStep(2)}
-                    className="px-5 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-45 text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                  >
-                    <span>Next: About You</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* ================= STEP 2: ABOUT YOU ================= */}
-          {step === 2 && (
-            <div>
-              <div className="bg-gradient-to-r from-[#06152B] via-[#0B2954] to-[#1259B8] px-6 sm:px-7 py-5 text-white border-b border-[#1E3A8A]/25">
-                <div className="text-xs font-bold uppercase tracking-wider text-sky-300">
-                  Step 2 · About You
-                </div>
-                <h2 className="text-lg sm:text-xl font-bold text-white mt-0.5">
-                  Who is setting up this data pact?
-                </h2>
-                <p className="text-xs text-blue-100/90 mt-1">
-                  Tell us your brand and team details so we can tailor audience packs and terms.
-                </p>
               </div>
 
-              <div className="p-6 sm:p-7 space-y-6">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-[#0A2540] mb-1.5">
-                      Company / Brand Name <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      value={answers.companyName}
-                      onChange={(e) => setAnswers((p) => ({ ...p, companyName: e.target.value }))}
-                      placeholder="e.g., UrbanCart Retail"
-                      className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#CBD5E1] focus:outline-none focus:border-[#1473E6]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-[#0A2540] mb-1.5">
-                      Business Category <span className="text-rose-500">*</span>
-                    </label>
-                    <select
-                      value={answers.businessType}
-                      onChange={(e) => {
-                        const nextBiz = e.target.value;
-                        const rule = BUSINESS_PACK_RULES[nextBiz];
-                        const nextBest =
-                          packs.find((p) => rule?.priorityPackIds.includes(p.id)) ||
-                          packs.find((p) => rule?.categories.includes(p.category)) ||
-                          packs[0];
-                        setShowAllPacks(false);
-                        setAnswers((p) => ({
-                          ...p,
-                          businessType: nextBiz,
-                          selectedPackId: nextBest ? nextBest.id : p.selectedPackId,
-                        }));
-                      }}
-                      className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#CBD5E1] bg-white focus:outline-none focus:border-[#1473E6]"
-                    >
-                      {BUSINESS_TYPES.map((type) => (
-                        <option key={type} value={type}>
-                          {type}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-[#0A2540] mb-1.5">
-                      Your Name
-                    </label>
-                    <input
-                      type="text"
-                      value={answers.buyerName}
-                      onChange={(e) => setAnswers((p) => ({ ...p, buyerName: e.target.value }))}
-                      placeholder="e.g., Sarah Jenkins"
-                      className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#CBD5E1] focus:outline-none focus:border-[#1473E6]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-[#0A2540] mb-1.5">
-                      Your Role
-                    </label>
-                    <input
-                      type="text"
-                      value={answers.buyerRole}
-                      onChange={(e) => setAnswers((p) => ({ ...p, buyerRole: e.target.value }))}
-                      placeholder="e.g., Growth Marketing Lead"
-                      className="w-full px-3 py-2.5 text-sm rounded-lg border border-[#CBD5E1] focus:outline-none focus:border-[#1473E6]"
-                    />
-                  </div>
-                </div>
-
-                <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-between">
-                  <button
-                    type="button"
-                    onClick={() => setStep(1)}
-                    className="px-4 py-2 bg-white hover:bg-slate-100 text-[#334155] border border-[#CBD5E1] text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>Back</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!canProceedStep2}
-                    onClick={() => {
-                      const isCurrentRelevant = relevantPacks.some(
-                        (p) => p.id === answers.selectedPackId
-                      );
-                      if (!isCurrentRelevant && relevantPacks[0]) {
-                        setAnswers((p) => ({ ...p, selectedPackId: relevantPacks[0].id }));
-                      }
-                      setStep(3);
-                    }}
-                    className="px-5 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-45 text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                  >
-                    <span>Next: Choose Audience</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* ================= STEP 3: AUDIENCE & REGION ================= */}
-          {step === 3 && (
-            <div>
-              <div className="bg-gradient-to-r from-[#06152B] via-[#0B2954] to-[#1259B8] px-6 sm:px-7 py-5 text-white border-b border-[#1E3A8A]/25">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <div className="text-xs font-bold uppercase tracking-wider text-sky-300">
-                      Step 3 · Audience &amp; Region
-                    </div>
-                    <h2 className="text-lg sm:text-xl font-bold text-white mt-0.5">
-                      Relevant audiences for {answers.businessType}
-                    </h2>
-                    <p className="text-xs text-blue-100/90 mt-1">
-                      Filtered by your business category from Step 2.
-                    </p>
-                  </div>
-
-                  <div className="sm:w-52 shrink-0">
-                    <label className="block text-[11px] font-semibold text-sky-200 mb-1">
-                      Target Region
-                    </label>
-                    <select
-                      value={answers.region}
-                      onChange={(e) => setAnswers((p) => ({ ...p, region: e.target.value }))}
-                      className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-white/30 bg-white text-[#1E2229] shadow-xs focus:outline-none focus:border-sky-300"
-                    >
-                      <option value="United States">United States</option>
-                      <option value="Europe (GDPR)">Europe (GDPR Compliant)</option>
-                      <option value="India">India</option>
-                      <option value="Global Multi-Region">Global Multi-Region</option>
-                    </select>
-                  </div>
+              {/* Outcome Guarantee Cards */}
+              <div>
+                <div className="text-xs font-bold text-[#0A2540] mb-2">Guaranteed Outcome Type</div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {OUTCOME_CARDS.map((card) => {
+                    const selected = answers.outcomeType === card.type;
+                    return (
+                      <button
+                        key={card.type}
+                        type="button"
+                        onClick={() => handleSelectOutcome(card)}
+                        className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                          selected
+                            ? 'bg-[#EFF6FF] border-[#1473E6] ring-1 ring-[#1473E6]/20'
+                            : 'bg-white border-[#E2E8F0] hover:border-[#94A3B8]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className={`text-sm font-bold ${selected ? 'text-[#1473E6]' : 'text-[#1E2229]'}`}>
+                            {card.title}
+                          </span>
+                          {selected && <CheckCircle2 className="w-4 h-4 text-[#1473E6] shrink-0" />}
+                        </div>
+                        <p className="text-xs text-[#64748B] mt-1 leading-relaxed">{card.subtitle}</p>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
-              <div className="p-6 sm:p-7 space-y-5">
-                {packs.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-[#CBD5E1] p-8 text-center space-y-2.5">
-                    <div className="text-sm font-bold text-[#1E2229]">No Data Packs Available</div>
-                    <p className="text-xs text-[#64748B]">
-                      Turn Demo Data On in the header or create a pack in the Backend Admin Panel.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={onOpenAdminPanel}
-                      className="px-4 py-2 bg-[#1473E6] text-white text-xs font-semibold rounded-lg cursor-pointer"
-                    >
-                      Open Backend Admin Panel
-                    </button>
-                  </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    {visiblePacks.map((pack, idx) => {
-                      const active = selectedPack?.id === pack.id;
-                      const isTopRelevant = !showAllPacks && idx === 0;
-                      return (
-                        <button
-                          key={pack.id}
-                          type="button"
-                          onClick={() => setAnswers((p) => ({ ...p, selectedPackId: pack.id }))}
-                          className={`w-full p-4 rounded-xl border text-left transition-all cursor-pointer ${
-                            active
-                              ? 'bg-[#EFF6FF] border-[#1473E6] ring-1 ring-[#1473E6]/20'
-                              : 'bg-white border-[#E2E8F0] hover:border-[#94A3B8]'
-                          }`}
-                        >
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                            <div className="space-y-0.5">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-sm font-bold text-[#1E2229]">
-                                  {pack.name}
-                                </span>
-                                {isTopRelevant && (
-                                  <span className="text-[11px] font-semibold text-[#1473E6]">
-                                    · Best fit
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-xs text-[#475569]">{pack.description}</p>
-                            </div>
-                            <div className="shrink-0 text-left sm:text-right">
-                              <span className="text-xs font-bold text-[#1473E6] tabular-nums inline-flex items-center gap-1">
-                                <Users className="w-3.5 h-3.5" />
-                                {pack.audienceCount.toLocaleString()}
-                              </span>
-                              <div className="text-[11px] text-[#64748B]">{pack.category}</div>
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-
-                    {packs.length > relevantPacks.length && (
-                      <div className="pt-1">
-                        <button
-                          type="button"
-                          onClick={() => setShowAllPacks((v) => !v)}
-                          className="text-xs font-semibold text-[#1473E6] hover:underline cursor-pointer"
-                        >
-                          {showAllPacks
-                            ? `Show only ${answers.businessType} audiences (${relevantPacks.length})`
-                            : `Show all audience packs (${packs.length})`}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Quiet Inline Match Preview */}
-                {selectedPack && (
-                  <div className="flex items-center justify-between text-xs px-1 text-[#334155]">
-                    <span className="flex items-center gap-1.5 text-emerald-700 font-semibold">
-                      <ShieldCheck className="w-4 h-4" />
-                      <span>
-                        ~{matchPreviewCount.toLocaleString()} consent-verified profiles ready in{' '}
-                        {answers.region}
-                      </span>
-                    </span>
-                    <span className="text-[#64748B]">Hashed Email · XDM Enforced</span>
-                  </div>
-                )}
-
-                <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-between">
-                  <button
-                    type="button"
-                    onClick={() => setStep(2)}
-                    className="px-4 py-2 bg-white hover:bg-slate-100 text-[#334155] border border-[#CBD5E1] text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>Back</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!canProceedStep3}
-                    onClick={() => setStep(4)}
-                    className="px-5 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-45 text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                  >
-                    <span>Next: Set Guarantee</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* ================= STEP 4: GUARANTEE & TARGET ================= */}
-          {step === 4 && (
-            <div>
-              <div className="bg-gradient-to-r from-[#06152B] via-[#0B2954] to-[#1259B8] px-6 sm:px-7 py-5 text-white border-b border-[#1E3A8A]/25">
-                <div className="text-xs font-bold uppercase tracking-wider text-sky-300">
-                  Step 4 · Guarantee &amp; Target
-                </div>
-                <h2 className="text-lg sm:text-xl font-bold text-white mt-0.5">
-                  Choose what outcome you want guaranteed
-                </h2>
-                <p className="text-xs text-blue-100/90 mt-1">
-                  Set your verified volume and campaign window—we&apos;ll verify historic feasibility next.
-                </p>
-              </div>
-
-              <div className="p-6 sm:p-7 space-y-5">
-
-              {/* 3 Clean Outcome Cards */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                {OUTCOME_CARDS.map((card) => {
-                  const selected = answers.outcomeType === card.type;
-                  return (
-                    <button
-                      key={card.type}
-                      type="button"
-                      onClick={() => handleSelectOutcome(card)}
-                      className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
-                        selected
-                          ? 'bg-[#EFF6FF] border-[#1473E6] ring-1 ring-[#1473E6]/20'
-                          : 'bg-white border-[#E2E8F0] hover:border-[#94A3B8]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span
-                          className={`text-sm font-bold ${
-                            selected ? 'text-[#1473E6]' : 'text-[#1E2229]'
-                          }`}
-                        >
-                          {card.title}
-                        </span>
-                        {selected && <CheckCircle2 className="w-4 h-4 text-[#1473E6] shrink-0" />}
-                      </div>
-                      <p className="text-xs text-[#64748B] mt-1 leading-relaxed">{card.subtitle}</p>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Target Volume + Duration */}
+              {/* Target Volume & Window Slider */}
               <div className="rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-4 space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <div className="text-xs font-bold text-[#0A2540]">Target Volume</div>
-                    <div className="text-[11px] text-[#64748B] capitalize">
-                      {outcomeConfig.unitLabel}
-                    </div>
+                    <div className="text-xs font-bold text-[#0A2540]">Guaranteed Target Volume</div>
+                    <div className="text-[11px] text-[#64748B] capitalize">{outcomeConfig.unitLabel}</div>
                   </div>
                   <div className="text-xl font-extrabold text-[#1473E6] tabular-nums">
                     {answers.targetVolume.toLocaleString()}
@@ -1053,9 +869,7 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
                   max={outcomeConfig.max}
                   step={outcomeConfig.step}
                   value={answers.targetVolume}
-                  onChange={(e) =>
-                    setAnswers((p) => ({ ...p, targetVolume: Number(e.target.value) }))
-                  }
+                  onChange={(e) => setAnswers((p) => ({ ...p, targetVolume: Number(e.target.value) }))}
                   className="w-full accent-[#1473E6]"
                 />
 
@@ -1076,9 +890,8 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
                       </button>
                     ))}
                   </div>
-
                   <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-semibold text-[#475569] mr-1">Duration:</span>
+                    <span className="text-xs font-semibold text-[#475569] mr-1">Window:</span>
                     {([14, 30, 60] as const).map((days) => (
                       <button
                         key={days}
@@ -1097,120 +910,302 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
                 </div>
               </div>
 
-              {/* Clean Single Cost & Protection Bar */}
+              {/* Clean Single Cost Summary Bar */}
               <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs">
                 <div>
                   <span className="text-[#64748B]">Estimated Budget: </span>
                   <strong className="text-sm text-[#1E2229] tabular-nums">
                     ${guaranteeEconomics.totalBudget.toLocaleString()}
                   </strong>
-                  <span className="text-[#64748B] tabular-nums">
-                    {' '}
-                    (~${guaranteeEconomics.unitCost.toFixed(2)}/outcome)
-                  </span>
+                  <span className="text-[#64748B] tabular-nums"> (~${guaranteeEconomics.unitCost.toFixed(2)}/outcome)</span>
                 </div>
                 <div className="text-emerald-700 font-semibold">
                   Protected by automatic pro-rata make-good credits
                 </div>
               </div>
 
-                <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-between">
-                  <button
-                    type="button"
-                    onClick={() => setStep(3)}
-                    className="px-4 py-2 bg-white hover:bg-slate-100 text-[#334155] border border-[#CBD5E1] text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
+              <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-between">
+                <span className="text-xs font-medium text-[#64748B]">Step 1 of 3</span>
+                <button
+                  type="button"
+                  disabled={!canProceedStep1}
+                  onClick={handleGoToStep2}
+                  className="px-5 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-45 text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <span>Next: Data &amp; Audience</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ================= STEP 2: DATA & AUDIENCE ================= */}
+        {step === 2 && (
+          <div>
+            <div className="bg-gradient-to-r from-[#06152B] via-[#0B2954] to-[#1259B8] px-6 sm:px-7 py-5 text-white border-b border-[#1E3A8A]/25">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-bold uppercase tracking-wider text-sky-300">
+                    Step 2 · Data &amp; Audience
+                  </div>
+                  <h2 className="text-lg sm:text-xl font-bold text-white mt-0.5">
+                    Pick a consent-verified audience &amp; psychographic signals
+                  </h2>
+                  <p className="text-xs text-blue-100/90 mt-1">
+                    Golden Schema filters out unconsented profiles, expired traits, and missing required attributes automatically.
+                  </p>
+                </div>
+
+                <div className="sm:w-52 shrink-0">
+                  <label className="block text-[11px] font-semibold text-sky-200 mb-1">
+                    Target Region
+                  </label>
+                  <select
+                    value={answers.region}
+                    onChange={(e) => setAnswers((p) => ({ ...p, region: e.target.value }))}
+                    className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-white/30 bg-white text-[#1E2229] shadow-xs focus:outline-none focus:border-sky-300"
                   >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>Back</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!canProceedStep4}
-                    onClick={goToStep5Feasibility}
-                    className="px-5 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-45 text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                  >
-                    <span>Next: Verify Feasibility</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
+                    <option value="United States">United States</option>
+                    <option value="Europe (GDPR)">Europe (GDPR Compliant)</option>
+                    <option value="India">India</option>
+                    <option value="Global Multi-Region">Global Multi-Region</option>
+                  </select>
                 </div>
               </div>
             </div>
-          )}
 
-          {/* ================= STEP 5: DEDICATED HISTORIC FEASIBILITY CHECK ================= */}
-          {step === 5 && selectedPack && feasibilityAnalysis && (
-            <div>
-              <div className="bg-gradient-to-r from-[#06152B] via-[#0B2954] to-[#1259B8] px-6 sm:px-7 py-5 text-white border-b border-[#1E3A8A]/25">
-                <div className="text-xs font-bold uppercase tracking-wider text-sky-300">
-                  Step 5 · Historic Feasibility Check
+            <div className="p-6 sm:p-7 space-y-5">
+              {packs.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[#CBD5E1] p-8 text-center space-y-2.5">
+                  <div className="text-sm font-bold text-[#1E2229]">No Data Packs Available</div>
+                  <p className="text-xs text-[#64748B]">
+                    Turn Demo Data On in the bottom-right flask control or create a pack in the Admin Panel.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onOpenAdminPanel}
+                    className="px-4 py-2 bg-[#1473E6] text-white text-xs font-semibold rounded-lg cursor-pointer"
+                  >
+                    Open Backend Admin Panel
+                  </button>
                 </div>
-                <h2 className="text-lg sm:text-xl font-bold text-white mt-0.5">
-                  Verifying your target against historic past PACT data
-                </h2>
-                <p className="text-xs text-blue-100/90 mt-1">
-                  Auditing past campaign attainment, pool capacity, and make-good reserve margins.
-                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {visiblePacks.map((pack, idx) => {
+                    const active = selectedPack?.id === pack.id;
+                    const isTopRelevant = !showAllPacks && idx === 0;
+                    return (
+                      <button
+                        key={pack.id}
+                        type="button"
+                        onClick={() =>
+                          setAnswers((p) => ({
+                            ...p,
+                            selectedPackId: pack.id,
+                            requiresDateOfBirth: pack.requiresDateOfBirth ?? p.requiresDateOfBirth,
+                          }))
+                        }
+                        className={`w-full p-4 rounded-xl border text-left transition-all cursor-pointer ${
+                          active
+                            ? 'bg-[#EFF6FF] border-[#1473E6] ring-1 ring-[#1473E6]/20'
+                            : 'bg-white border-[#E2E8F0] hover:border-[#94A3B8]'
+                        }`}
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div className="space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-bold text-[#1E2229]">{pack.name}</span>
+                              {isTopRelevant && (
+                                <span className="text-[11px] font-semibold text-[#1473E6]">
+                                  · Best fit
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-[#475569]">{pack.description}</p>
+                            {pack.psychographicTags && pack.psychographicTags.length > 0 && (
+                              <div className="text-[11px] text-[#64748B] pt-0.5">
+                                Signals: {pack.psychographicTags.join(' · ')}
+                              </div>
+                            )}
+                          </div>
+                          <div className="shrink-0 text-left sm:text-right">
+                            <span className="text-xs font-bold text-[#1473E6] tabular-nums inline-flex items-center gap-1">
+                              <Users className="w-3.5 h-3.5" />
+                              {pack.audienceCount.toLocaleString()}
+                            </span>
+                            <div className="text-[11px] text-[#64748B]">{pack.category}</div>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+
+                  {packs.length > relevantPacks.length && (
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setShowAllPacks((v) => !v)}
+                        className="text-xs font-semibold text-[#1473E6] hover:underline cursor-pointer"
+                      >
+                        {showAllPacks
+                          ? `Show only ${answers.businessType} audiences (${relevantPacks.length})`
+                          : `Show all audience packs (${packs.length})`}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Psychographics & Interests + Compliance Gate */}
+              <div className="rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] p-4 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-[#0A2540] flex items-center gap-1.5">
+                      <Tag className="w-3.5 h-3.5 text-[#1473E6]" />
+                      <span>Psychographics &amp; Interests Filter</span>
+                    </div>
+                    <p className="text-[11px] text-[#64748B] mt-0.5">
+                      Only active, consent-granted, non-expired traits qualify. Expired traits are suppressed automatically.
+                    </p>
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#1E2229] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={answers.requiresDateOfBirth}
+                      onChange={(e) =>
+                        setAnswers((p) => ({ ...p, requiresDateOfBirth: e.target.checked }))
+                      }
+                      className="rounded border-[#CBD5E1] accent-[#1473E6]"
+                    />
+                    <span>Require Verified Date of Birth (21+ Gate)</span>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {PSYCHOGRAPHIC_FILTER_OPTIONS.map((opt) => {
+                    const active = answers.psychographicTags.includes(opt.tag);
+                    return (
+                      <button
+                        key={opt.tag}
+                        type="button"
+                        onClick={() => togglePsychographicTag(opt.tag)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#1473E6] text-white border-[#1473E6]'
+                            : 'bg-white text-[#475569] border-[#CBD5E1] hover:border-[#94A3B8]'
+                        }`}
+                        title={opt.hint}
+                      >
+                        {opt.tag}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              <div className="p-6 sm:p-7 space-y-5">
-                <PactFeasibilityVerifier
-                  phase={feasibilityPhase}
-                  analysis={feasibilityAnalysis}
-                  targetVolume={answers.targetVolume}
-                  unitLabel={outcomeConfig.unitLabel}
-                  durationDays={answers.durationDays}
-                  matchPreviewCount={matchPreviewCount}
-                  selectedPackName={selectedPack.name}
-                  historicCount={campaigns.length}
-                  onRunCheck={() => setFeasibilityPhase('checking')}
-                  onCompleteCheck={handleCompleteFeasibilityCheck}
-                  onApplyFeasibleTarget={handleApplyFeasibleTarget}
-                  onExtendDuration={handleExtendDuration}
-                />
-
-                <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setStep(4)}
-                    className="px-4 py-2 bg-white hover:bg-slate-100 text-[#334155] border border-[#CBD5E1] text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>Back</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!isFeasibilityPassing}
-                    onClick={() => setStep(6)}
-                    className="px-5 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-45 text-white text-xs font-bold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                  >
-                    <span>
-                      {feasibilityPhase === 'checking'
-                        ? 'Verifying Historic Data...'
-                        : 'Next: Select Platforms & Launch'}
+              {/* Consent-Verified Eligibility Breakdown */}
+              {selectedPack && (
+                <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-bold text-emerald-700">
+                      <ShieldCheck className="w-4 h-4 shrink-0" />
+                      <span>
+                        {eligibilityLoading
+                          ? 'Evaluating Golden Schema consent & psychographic TTL...'
+                          : `${matchPreviewCount.toLocaleString()} consent-verified profiles eligible (${
+                              eligibilityReport?.consentEligiblePct ?? 100
+                            }% pass rate)`}
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-[#64748B] font-mono">
+                      {eligibilityReport?.pactTopic || 'pact.audience.eligibility'}
                     </span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
+                  </div>
+
+                  {eligibilityReport && eligibilityReport.excludedCount > 0 && (
+                    <div className="pt-2 border-t border-[#E5E9F0] space-y-1.5">
+                      <div className="text-[11px] font-semibold text-[#475569] flex items-center gap-1.5">
+                        <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        <span>
+                          {eligibilityReport.excludedCount.toLocaleString()} profiles excluded before campaign spend:
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {eligibilityReport.breakdown.map((b) => (
+                          <div
+                            key={b.reason}
+                            className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#F8FAFC] border border-[#E5E9F0] text-[11px]"
+                          >
+                            <span className="text-[#475569] truncate pr-2">{b.reason}</span>
+                            <span className="font-bold text-[#1E2229] tabular-nums shrink-0">
+                              {b.count.toLocaleString()}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
+              )}
+
+              <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setStep(1)}
+                  className="px-4 py-2 bg-white hover:bg-slate-100 text-[#334155] border border-[#CBD5E1] text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!canProceedStep2}
+                  onClick={handleGoToStep3}
+                  className="px-5 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-45 text-white text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <span>Next: Guarantee &amp; Launch</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
               </div>
             </div>
-          )}
+          </div>
+        )}
 
-          {/* ================= STEP 6: PLATFORMS & LAUNCH ================= */}
-          {step === 6 && selectedPack && (
-            <div>
-              <div className="bg-gradient-to-r from-[#06152B] via-[#0B2954] to-[#1259B8] px-6 sm:px-7 py-5 text-white border-b border-[#1E3A8A]/25">
-                <div className="text-xs font-bold uppercase tracking-wider text-sky-300">
-                  Step 6 · Platforms &amp; Launch
-                </div>
-                <h2 className="text-lg sm:text-xl font-bold text-white mt-0.5">
-                  Choose where to activate and launch your PACT
-                </h2>
-                <p className="text-xs text-blue-100/90 mt-1">
-                  Select your delivery channels and conversion signal to activate your guaranteed PACT.
-                </p>
+        {/* ================= STEP 3: GUARANTEE & LAUNCH ================= */}
+        {step === 3 && selectedPack && (
+          <div>
+            <div className="bg-gradient-to-r from-[#06152B] via-[#0B2954] to-[#1259B8] px-6 sm:px-7 py-5 text-white border-b border-[#1E3A8A]/25">
+              <div className="text-xs font-bold uppercase tracking-wider text-sky-300">
+                Step 3 · Guarantee &amp; Launch
               </div>
+              <h2 className="text-lg sm:text-xl font-bold text-white mt-0.5">
+                Review plain-English guarantee terms &amp; activate
+              </h2>
+              <p className="text-xs text-blue-100/90 mt-1">
+                Attribution counts remain Provisional while the window is open, then settle make-good credits on window close.
+              </p>
+            </div>
 
-              <div className="p-6 sm:p-7 space-y-5">
+            <div className="p-6 sm:p-7 space-y-5">
+              {/* Plain-English Guarantee Callout */}
+              <div className="rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#1473E6]">
+                    Plain-English Outcome Guarantee
+                  </div>
+                  <div className="text-sm font-bold text-[#0A2540]">{plainEnglishClause}</div>
+                  <div className="text-[11px] text-[#475569]">
+                    Attribution stays <strong>Provisional</strong> during the {answers.durationDays}-day window so late postbacks settle accurately.
+                  </div>
+                </div>
+                <div className="text-left sm:text-right shrink-0">
+                  <div className="text-[11px] text-[#475569]">Eligible Audience</div>
+                  <div className="text-base font-extrabold text-emerald-700 tabular-nums">
+                    {matchPreviewCount.toLocaleString()} profiles
+                  </div>
+                </div>
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
@@ -1245,7 +1240,7 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
 
               <div>
                 <label className="block text-xs font-bold text-[#0A2540] mb-2">
-                  Activation Platforms
+                  Activation Destinations
                 </label>
                 <div className="flex flex-wrap gap-2">
                   {DESTINATION_OPTIONS.map((dest) => {
@@ -1290,7 +1285,55 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
                 </div>
               </div>
 
-              {/* COLLAPSED-BY-DEFAULT ACCORDION: Attribution & SLA Exclusions */}
+              {/* Progressive Disclosure Accordion 1: Historic Feasibility Check */}
+              {feasibilityAnalysis && (
+                <div className="rounded-xl border border-[#E2E8F0] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setShowFeasibilityDrawer((v) => !v)}
+                    className="w-full px-4 py-3 bg-[#F8FAFC] hover:bg-slate-100 flex items-center justify-between text-xs font-bold text-[#1E2229] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Historic Feasibility Check</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-[#475569] font-medium">
+                      <span className="text-emerald-700 font-semibold">
+                        {feasibilityAnalysis.verdict === 'infeasible' ? 'Review Target' : 'Verified Feasible'}
+                      </span>
+                      {showFeasibilityDrawer ? (
+                        <ChevronUp className="w-4 h-4" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4" />
+                      )}
+                    </span>
+                  </button>
+                  {showFeasibilityDrawer && (
+                    <div className="p-4 bg-white border-t border-[#E2E8F0]">
+                      <PactFeasibilityVerifier
+                        phase={feasibilityPhase}
+                        analysis={feasibilityAnalysis}
+                        targetVolume={answers.targetVolume}
+                        unitLabel={outcomeConfig.unitLabel}
+                        durationDays={answers.durationDays}
+                        matchPreviewCount={matchPreviewCount}
+                        selectedPackName={selectedPack.name}
+                        historicCount={campaigns.length}
+                        onRunCheck={() => setFeasibilityPhase('checking')}
+                        onCompleteCheck={handleCompleteFeasibilityCheck}
+                        onApplyFeasibleTarget={(newTarget) =>
+                          setAnswers((prev) => ({ ...prev, targetVolume: newTarget }))
+                        }
+                        onExtendDuration={(newDuration) =>
+                          setAnswers((prev) => ({ ...prev, durationDays: newDuration }))
+                        }
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Progressive Disclosure Accordion 2: Attribution & SLA Exclusions */}
               <div className="rounded-xl border border-[#E2E8F0] overflow-hidden">
                 <button
                   type="button"
@@ -1302,12 +1345,10 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
                     <span>Attribution &amp; SLA Terms</span>
                   </span>
                   <span className="inline-flex items-center gap-1 text-[#64748B] font-medium">
-                    <span>{answers.attributionWindow} · {answers.holdoutPct}% holdout</span>
-                    {showSlaAccordion ? (
-                      <ChevronUp className="w-4 h-4" />
-                    ) : (
-                      <ChevronDown className="w-4 h-4" />
-                    )}
+                    <span>
+                      {answers.attributionWindow} · {answers.holdoutPct}% holdout
+                    </span>
+                    {showSlaAccordion ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                   </span>
                 </button>
 
@@ -1315,9 +1356,7 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
                   <div className="p-4 bg-white border-t border-[#E2E8F0] space-y-3 text-xs text-[#475569]">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block font-bold text-[#1E2229] mb-1">
-                          Attribution Window
-                        </label>
+                        <label className="block font-bold text-[#1E2229] mb-1">Attribution Window</label>
                         <select
                           value={answers.attributionWindow}
                           onChange={(e) =>
@@ -1334,9 +1373,7 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
                         </select>
                       </div>
                       <div>
-                        <label className="block font-bold text-[#1E2229] mb-1">
-                          Holdout Baseline
-                        </label>
+                        <label className="block font-bold text-[#1E2229] mb-1">Holdout Baseline</label>
                         <select
                           value={answers.holdoutPct}
                           onChange={(e) =>
@@ -1353,7 +1390,7 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
                       </div>
                     </div>
                     <p className="leading-relaxed">
-                      Conversion signal endpoints must remain active within a 24-hour heartbeat SLA. Automated pro-rata make-good credits settle if verified pacing trails by &gt;10% with healthy Stage 1 data delivery.
+                      Conversion signal endpoints must remain active within a 24-hour heartbeat SLA. Automated pro-rata make-good credits settle once the attribution window closes and late-arriving postbacks reconcile.
                     </p>
                   </div>
                 )}
@@ -1362,25 +1399,25 @@ export const PactBuyerOnboardingWizard: React.FC<PactBuyerOnboardingWizardProps>
               <div className="pt-4 border-t border-[#E5E9F0] flex items-center justify-between gap-3">
                 <button
                   type="button"
-                  onClick={() => setStep(5)}
+                  onClick={() => setStep(2)}
                   className="px-4 py-2 bg-white hover:bg-slate-100 text-[#334155] border border-[#CBD5E1] text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>Back</span>
                 </button>
-                  <button
-                    type="button"
-                    disabled={!canActivateStep6}
-                    onClick={handleActivatePact}
-                    className="px-5 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-45 text-white text-xs font-bold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                  >
-                    <Rocket className="w-4 h-4" />
-                    <span>Activate Guaranteed PACT</span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  disabled={!canLaunchStep3}
+                  onClick={handleActivatePact}
+                  className="px-5 py-2.5 bg-[#1473E6] hover:bg-[#0D66D0] disabled:opacity-45 text-white text-xs font-bold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Rocket className="w-4 h-4" />
+                  <span>Activate Guaranteed PACT</span>
+                </button>
               </div>
             </div>
-          )}
+          </div>
+        )}
       </div>
     </div>
   );

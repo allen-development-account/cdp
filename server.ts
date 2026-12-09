@@ -13,6 +13,8 @@ import {
   GOLDEN_CUSTOMER_PROFILE_JSON_SCHEMA_V1,
   GOLDEN_EVENT_PACT_OUTCOME_JSON_SCHEMA_V1,
   GOLDEN_SCHEMA_VERSION,
+  GOLDEN_SCHEMA_VERSIONS_METADATA,
+  LATEST_GOLDEN_SCHEMA_VERSION,
 } from "./src/schemas/goldenSchemaV1";
 
 dotenv.config();
@@ -1844,29 +1846,324 @@ app.post("/api/v1/golden-mappings/resolve-drift", (req, res) => {
 });
 
 // -------------------------------------------------------------
-// Golden Schema v1 Contracts, Validation Health & PACT Outcomes API
+// Golden Schema v1 / v1.1 / v2 Contracts, Evolution, Validation Health & PACT API
 // -------------------------------------------------------------
 app.get("/api/v1/golden-schema/contracts", (req, res) => {
+  const status = goldenMappingStore.getStatus();
   return res.json({
     schemaVersion: GOLDEN_SCHEMA_VERSION,
+    latestVersion: LATEST_GOLDEN_SCHEMA_VERSION,
+    activeSchemaVersion: status.activeSchemaVersion,
+    versionsMetadata: GOLDEN_SCHEMA_VERSIONS_METADATA,
+    aliases: status.aliases,
+    promotedAttributes: status.promotedAttributes,
+    registeredTopics: status.registeredTopics,
     customerProfileSchema: GOLDEN_CUSTOMER_PROFILE_JSON_SCHEMA_V1,
     eventPactOutcomeSchema: GOLDEN_EVENT_PACT_OUTCOME_JSON_SCHEMA_V1,
     health: cdpEngine.getGoldenHealth(),
   });
 });
 
+app.post("/api/v1/golden-schema/promote", (req, res) => {
+  try {
+    const {
+      targetVersion,
+      fieldName,
+      dataType = "string",
+      nullable = true,
+      description,
+    } = req.body || {};
+
+    if (!targetVersion || !["v1", "v1.1", "v2"].includes(String(targetVersion))) {
+      return res.status(400).json({
+        success: false,
+        error: "targetVersion must be one of 'v1', 'v1.1', or 'v2'.",
+      });
+    }
+
+    const result = goldenMappingStore.promoteSchemaVersion({
+      targetVersion: targetVersion as "v1" | "v1.1" | "v2",
+      promoteFieldName: fieldName ? String(fieldName) : undefined,
+      dataType: dataType as "string" | "number" | "boolean" | "date" | "array",
+      description: description ? String(description) : undefined,
+    });
+
+    const status = goldenMappingStore.getStatus();
+    cdpEngine.broadcast({ type: "schema:evolved", ...status });
+    return res.json({
+      success: true,
+      ...result,
+      ...status,
+      versionsMetadata: GOLDEN_SCHEMA_VERSIONS_METADATA,
+    });
+  } catch (err: any) {
+    return res.status(400).json({
+      success: false,
+      error: err?.message || "Failed to promote Golden Schema version.",
+    });
+  }
+});
+
+app.post("/api/v1/golden-schema/aliases", (req, res) => {
+  try {
+    const {
+      alias,
+      canonicalField,
+      transform = "direct_string",
+      source,
+      replayDlq = true,
+    } = req.body || {};
+
+    if (!alias || !canonicalField) {
+      return res.status(400).json({
+        success: false,
+        error: "alias and canonicalField are required.",
+      });
+    }
+
+    const rule = goldenMappingStore.registerAlias({
+      alias: String(alias),
+      canonicalField: String(canonicalField),
+      transform: String(transform),
+      source: source ? String(source) : undefined,
+    });
+
+    let replayResult: { attempted: number; replayed: number; deduplicated: number; stillQuarantined: number } | null = null;
+    if (replayDlq !== false) {
+      const r = cdpEngine.replayFromLakehouse({ mode: "dlq" });
+      replayResult = {
+        attempted: r.attempted,
+        replayed: r.replayed,
+        deduplicated: r.deduplicated,
+        stillQuarantined: r.stillQuarantined,
+      };
+    }
+
+    const status = goldenMappingStore.getStatus();
+    cdpEngine.broadcast({ type: "schema:evolved", ...status });
+    return res.json({
+      success: true,
+      rule,
+      replay: replayResult,
+      ...status,
+    });
+  } catch (err: any) {
+    return res.status(400).json({
+      success: false,
+      error: err?.message || "Failed to register Golden Schema alias.",
+    });
+  }
+});
+
+app.post("/api/v1/golden-schema/topics", (req, res) => {
+  try {
+    const {
+      eventType,
+      topic = "pact.outcomes.tracked",
+      schemaVersion = "v2",
+      verifiedForPact = true,
+      requiredFields = ["user_key", "occurred_at"],
+      description = "Registered event contract for PACT & CDP streaming",
+    } = req.body || {};
+
+    if (!eventType || !String(eventType).trim()) {
+      return res.status(400).json({
+        success: false,
+        error: "eventType is required.",
+      });
+    }
+
+    const registered = goldenMappingStore.registerTopicSchema({
+      eventType: String(eventType).trim(),
+      topic: String(topic).trim(),
+      schemaVersion: ["v1", "v1.1", "v2"].includes(String(schemaVersion))
+        ? (String(schemaVersion) as "v1" | "v1.1" | "v2")
+        : "v2",
+      verifiedForPact: Boolean(verifiedForPact),
+      requiredFields: Array.isArray(requiredFields) ? requiredFields.map(String) : ["user_key", "occurred_at"],
+      description: String(description),
+    });
+
+    // Ensure topic exists on the live Kafka broker
+    kafkaBroker.produce(
+      registered.topic,
+      [
+        {
+          key: registered.eventType,
+          value: {
+            action: "topic_schema_registered",
+            event_type: registered.eventType,
+            schema_version: registered.schemaVersion,
+            verified_for_pact: registered.verifiedForPact,
+          },
+        },
+      ],
+      "Schema Registry"
+    );
+
+    const status = goldenMappingStore.getStatus();
+    cdpEngine.broadcast({ type: "schema:evolved", ...status });
+    return res.json({
+      success: true,
+      topicSchema: registered,
+      ...status,
+    });
+  } catch (err: any) {
+    return res.status(400).json({
+      success: false,
+      error: err?.message || "Failed to register Kafka topic event schema.",
+    });
+  }
+});
+
 app.get("/api/v1/golden-schema/health", (req, res) => {
+  const status = goldenMappingStore.getStatus();
   return res.json({
     health: cdpEngine.getGoldenHealth(),
     pactOutcomes: cdpEngine.getPactOutcomesSnapshot(),
+    pactSettlements: cdpEngine.getPactSettlementsSnapshot(),
+    activeSchemaVersion: status.activeSchemaVersion,
     dlqPendingCount: cdpEngine.getDlq().filter((d) => d.status === "PENDING").length,
   });
+});
+
+app.post("/api/v1/pact/eligibility", (req, res) => {
+  try {
+    const {
+      packId,
+      packAudienceCount,
+      requiresDateOfBirth = false,
+      minAge = 18,
+      psychographicTags = [],
+    } = req.body || {};
+
+    const report = cdpEngine.evaluatePactEligibility({
+      packId: packId ? String(packId) : undefined,
+      packAudienceCount: typeof packAudienceCount === "number" ? packAudienceCount : undefined,
+      requiresDateOfBirth: Boolean(requiresDateOfBirth),
+      minAge: typeof minAge === "number" ? minAge : 18,
+      psychographicTags: Array.isArray(psychographicTags) ? psychographicTags.map(String) : [],
+    });
+
+    return res.json({
+      success: true,
+      ...report,
+    });
+  } catch (err: any) {
+    return res.status(400).json({
+      success: false,
+      error: err?.message || "Failed to evaluate PACT audience eligibility.",
+    });
+  }
+});
+
+app.post("/api/v1/pact/simulate-late-event", (req, res) => {
+  try {
+    const {
+      pactId = "cmp_new_home_appliances",
+      eventType = "Purchase",
+      delayMinutes = 360,
+      email = "elena.rostova@techenterprise.com",
+      amount = 149.0,
+    } = req.body || {};
+
+    const occurredAt = new Date(Date.now() - Math.max(65, Number(delayMinutes) || 360) * 60 * 1000).toISOString();
+    const payload = {
+      event_id: `evt_late_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      event_type: String(eventType),
+      pact_id: String(pactId),
+      email: String(email),
+      occurred_at: occurredAt,
+      ingested_at: new Date().toISOString(),
+      order_total: Number(amount) || 149,
+      gdpr_consent: true,
+      consent_verified: true,
+      verified_status: "verified",
+      schema_version: goldenMappingStore.getActiveSchemaVersion(),
+    };
+
+    const result = cdpEngine.ingestEvent(payload, "Webhook", "golden_pact_outcome_v1");
+    return res.status(result.success ? 200 : 422).json({
+      ...result,
+      simulatedOccurredAt: occurredAt,
+      health: cdpEngine.getGoldenHealth(),
+      pactOutcomes: cdpEngine.getPactOutcomesSnapshot(),
+      pactSettlements: cdpEngine.getPactSettlementsSnapshot(),
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || "Failed to simulate late-arriving PACT outcome.",
+    });
+  }
+});
+
+app.post("/api/v1/pact/finalize-window", (req, res) => {
+  try {
+    const {
+      pactId,
+      targetVolume = 0,
+      baseActualVolume = 0,
+      makeGoodRateUsd = 0,
+    } = req.body || {};
+
+    if (!pactId) {
+      return res.status(400).json({
+        success: false,
+        error: "pactId is required to finalize attribution window.",
+      });
+    }
+
+    const settlement = cdpEngine.finalizePactAttributionWindow({
+      pactId: String(pactId),
+      targetVolume: Number(targetVolume) || 0,
+      baseActualVolume: Number(baseActualVolume) || 0,
+      makeGoodRateUsd: Number(makeGoodRateUsd) || 0,
+    });
+
+    return res.json({
+      success: true,
+      settlement,
+      pactSettlements: cdpEngine.getPactSettlementsSnapshot(),
+      pactOutcomes: cdpEngine.getPactOutcomesSnapshot(),
+    });
+  } catch (err: any) {
+    return res.status(400).json({
+      success: false,
+      error: err?.message || "Failed to finalize PACT attribution window.",
+    });
+  }
+});
+
+app.post("/api/v1/lakehouse/replay", (req, res) => {
+  try {
+    const { mode = "dlq", pactId } = req.body || {};
+    const resolvedMode = mode === "databricks_bronze" ? "databricks_bronze" : "dlq";
+    const result = cdpEngine.replayFromLakehouse({
+      mode: resolvedMode,
+      pactId: pactId ? String(pactId) : undefined,
+    });
+    return res.json({
+      success: true,
+      ...result,
+      health: cdpEngine.getGoldenHealth(),
+      pactOutcomes: cdpEngine.getPactOutcomesSnapshot(),
+      databricks: databricksService.getStatus(),
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || "Failed to execute lakehouse replay.",
+    });
+  }
 });
 
 app.get("/api/v1/pact/outcomes", (req, res) => {
   return res.json({
     schemaVersion: GOLDEN_SCHEMA_VERSION,
+    activeSchemaVersion: goldenMappingStore.getActiveSchemaVersion(),
     outcomesByPactId: cdpEngine.getPactOutcomesSnapshot(),
+    pactSettlements: cdpEngine.getPactSettlementsSnapshot(),
     health: cdpEngine.getGoldenHealth(),
   });
 });
@@ -1902,6 +2199,7 @@ app.post("/api/v1/pact/outcomes", (req, res) => {
 
     const health = cdpEngine.getGoldenHealth();
     const pactOutcomes = cdpEngine.getPactOutcomesSnapshot();
+    const pactSettlements = cdpEngine.getPactSettlementsSnapshot();
 
     if (!Array.isArray(payload)) {
       const single = results[0];
@@ -1909,6 +2207,7 @@ app.post("/api/v1/pact/outcomes", (req, res) => {
         ...single,
         health,
         pactOutcomes,
+        pactSettlements,
       });
     }
 
@@ -1921,6 +2220,7 @@ app.post("/api/v1/pact/outcomes", (req, res) => {
       results,
       health,
       pactOutcomes,
+      pactSettlements,
     });
   } catch (err: any) {
     return res.status(500).json({

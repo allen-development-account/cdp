@@ -53,8 +53,13 @@ interface KafkaPersistedStore {
 
 const DEFAULT_TOPICS: Array<{ name: string; partitions: number }> = [
   { name: 'cdp.events.raw', partitions: 6 },
+  { name: 'cdp.raw.events', partitions: 6 },
+  { name: 'cdp.behavioral.events', partitions: 6 },
   { name: 'cdp.ecommerce.orders', partitions: 6 },
   { name: 'cdp.identity.updates', partitions: 4 },
+  { name: 'cdp.profile.enrichment', partitions: 4 },
+  { name: 'pact.audience.eligibility', partitions: 4 },
+  { name: 'pact.outcomes.tracked', partitions: 6 },
 ];
 
 const MAX_MESSAGES_PER_PARTITION = 150;

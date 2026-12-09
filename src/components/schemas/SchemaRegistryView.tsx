@@ -1,11 +1,17 @@
 import React, { useState } from 'react';
 import { useCDP } from '../../context/CDPContext';
 import { PageBackButton } from '../common/PageBackButton';
-import { SchemaDefinition, SchemaField, PrivacyClassification } from '../../types/cdp';
+import {
+  SchemaDefinition,
+  SchemaField,
+  PrivacyClassification,
+  GoldenSchemaVersionTag,
+} from '../../types/cdp';
 import { DULEBadge } from '../common/DULEBadge';
 import { CreateSchemaModal } from './CreateSchemaModal';
 import { JsonSchemaViewerModal } from './JsonSchemaViewerModal';
 import { STANDARD_SCHEMA_BLUEPRINTS } from '../../data/seedData';
+import { ChevronDown, GitBranch } from 'lucide-react';
 import {
   Database,
   Plus,
@@ -46,10 +52,14 @@ export const SchemaRegistryView: React.FC = () => {
     loadSchemaBlueprint,
     clearAllSchemas,
     setActiveTab,
-    setEditingSchemaId
+    setEditingSchemaId,
+    schemaEvolution,
+    promoteSchemaVersion,
   } = useCDP();
 
   const [selectedSchemaId, setSelectedSchemaId] = useState<string>(schemas[0]?.id || '');
+  const [showEvolutionStrip, setShowEvolutionStrip] = useState(false);
+  const [switchingVersion, setSwitchingVersion] = useState<GoldenSchemaVersionTag | null>(null);
   const [isCreateSchemaModalOpen, setIsCreateSchemaModalOpen] = useState(false);
   const [showBlueprintSelection, setShowBlueprintSelection] = useState(false);
   const [isAddFieldModalOpen, setIsAddFieldModalOpen] = useState(false);
@@ -143,6 +153,92 @@ export const SchemaRegistryView: React.FC = () => {
             <span>Create Schema</span>
           </button>
         </div>
+      </div>
+
+      {/* Golden Schema Contract & Non-Breaking Evolution Strip */}
+      <div className="bg-white rounded-xl border border-[#E1E5EA] overflow-hidden">
+        <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 text-xs">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[#1E2229]">
+              <GitBranch className="w-4 h-4 text-[#1473E6]" />
+              Golden Schema Contract:
+            </span>
+            <div className="inline-flex items-center rounded-lg border border-[#D0D7DE] bg-[#F8FAFC] p-0.5">
+              {(['v1', 'v1.1', 'v2'] as GoldenSchemaVersionTag[]).map(ver => {
+                const isActive = schemaEvolution.activeSchemaVersion === ver;
+                return (
+                  <button
+                    key={ver}
+                    type="button"
+                    disabled={switchingVersion !== null}
+                    onClick={async () => {
+                      if (isActive) return;
+                      setSwitchingVersion(ver);
+                      await promoteSchemaVersion({ targetVersion: ver });
+                      setSwitchingVersion(null);
+                    }}
+                    className={`px-2.5 py-1 rounded-md text-xs font-mono font-semibold transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-[#1473E6] text-white'
+                        : 'text-[#475569] hover:text-[#1E2229]'
+                    }`}
+                  >
+                    {ver}
+                  </button>
+                );
+              })}
+            </div>
+            <span className="text-[#475569] tabular-nums">
+              {schemaEvolution.aliases.length} field aliases · {schemaEvolution.registeredTopics.length} registered topics
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('golden_schema')}
+              className="px-3 py-1.5 rounded-lg border border-[#D0D7DE] bg-white hover:border-[#1473E6] text-xs font-semibold text-[#1E2229] hover:text-[#1473E6] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Manage Aliases &amp; Topics
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowEvolutionStrip(prev => !prev)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#475569] hover:text-[#1E2229] hover:bg-[#F8FAFC] cursor-pointer"
+            >
+              <span>{showEvolutionStrip ? 'Hide Notes' : 'Version Details'}</span>
+              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showEvolutionStrip ? 'rotate-180' : ''}`} />
+            </button>
+          </div>
+        </div>
+
+        {showEvolutionStrip && (
+          <div className="px-4 py-3 border-t border-[#E1E5EA] bg-[#F8FAFC] grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            {(['v1', 'v1.1', 'v2'] as GoldenSchemaVersionTag[]).map(ver => (
+              <div
+                key={ver}
+                className={`p-3 rounded-lg border ${
+                  schemaEvolution.activeSchemaVersion === ver
+                    ? 'border-[#1473E6] bg-white'
+                    : 'border-[#E1E5EA] bg-white/70'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <span className="font-mono font-bold text-[#1E2229]">{ver}</span>
+                  {schemaEvolution.activeSchemaVersion === ver && (
+                    <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                      Active
+                    </span>
+                  )}
+                </div>
+                <p className="text-[#475569] leading-relaxed">
+                  {schemaEvolution.versionsMetadata[ver]?.summary ||
+                    'Backward-compatible canonical contract.'}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Main Schema Workspace */}

@@ -13,9 +13,13 @@ import {
 
 interface LiveEventsFeedCardProps {
   emptyHint?: React.ReactNode;
+  hideSummaryStrip?: boolean;
 }
 
-export const LiveEventsFeedCard: React.FC<LiveEventsFeedCardProps> = ({ emptyHint }) => {
+export const LiveEventsFeedCard: React.FC<LiveEventsFeedCardProps> = ({
+  emptyHint,
+  hideSummaryStrip = false,
+}) => {
   const {
     streamEvents,
     databricksStatus,
@@ -156,35 +160,37 @@ export const LiveEventsFeedCard: React.FC<LiveEventsFeedCardProps> = ({ emptyHin
       </div>
 
       {/* Live Summary Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#E9EEF5] border-b border-[#E9EEF5] bg-white">
-        <div className="px-5 py-4">
-          <div className="text-xs text-[#64748B] font-medium">Logged Events</div>
-          <div className="text-xl font-bold font-mono text-[#1473E6] tabular-nums mt-0.5">
-            {loggedEvents.length}
+      {!hideSummaryStrip && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#E9EEF5] border-b border-[#E9EEF5] bg-white">
+          <div className="px-5 py-4">
+            <div className="text-xs text-[#64748B] font-medium">Logged Events</div>
+            <div className="text-xl font-bold font-mono text-[#1473E6] tabular-nums mt-0.5">
+              {loggedEvents.length}
+            </div>
+          </div>
+          <div className="px-5 py-4">
+            <div className="text-xs text-[#64748B] font-medium">Unified Profiles</div>
+            <div className="text-xl font-bold font-mono text-[#0F172A] tabular-nums mt-0.5">
+              {unifiedStorefrontProfilesCount}
+            </div>
+          </div>
+          <div className="px-5 py-4">
+            <div className="text-xs text-[#64748B] font-medium">Databricks Bronze</div>
+            <div className="text-xl font-bold font-mono text-[#0284C7] tabular-nums mt-0.5">
+              {(databricksStatus?.totalEventsStreamed ?? 0).toLocaleString()}
+            </div>
+          </div>
+          <div className="px-5 py-4">
+            <div className="text-xs text-[#64748B] font-medium">Abandoned Carts</div>
+            <div className="text-xl font-bold font-mono text-[#0A3D82] tabular-nums mt-0.5">
+              {Math.max(
+                databricksStatus?.totalCartAbandonments ?? 0,
+                loggedEvents.filter((e) => e.eventType === 'CartAbandoned').length
+              ).toLocaleString()}
+            </div>
           </div>
         </div>
-        <div className="px-5 py-4">
-          <div className="text-xs text-[#64748B] font-medium">Unified Profiles</div>
-          <div className="text-xl font-bold font-mono text-[#0F172A] tabular-nums mt-0.5">
-            {unifiedStorefrontProfilesCount}
-          </div>
-        </div>
-        <div className="px-5 py-4">
-          <div className="text-xs text-[#64748B] font-medium">Databricks Bronze</div>
-          <div className="text-xl font-bold font-mono text-[#0284C7] tabular-nums mt-0.5">
-            {(databricksStatus?.totalEventsStreamed ?? 0).toLocaleString()}
-          </div>
-        </div>
-        <div className="px-5 py-4">
-          <div className="text-xs text-[#64748B] font-medium">Abandoned Carts</div>
-          <div className="text-xl font-bold font-mono text-[#0A3D82] tabular-nums mt-0.5">
-            {Math.max(
-              databricksStatus?.totalCartAbandonments ?? 0,
-              loggedEvents.filter((e) => e.eventType === 'CartAbandoned').length
-            ).toLocaleString()}
-          </div>
-        </div>
-      </div>
+      )}
 
       {/* Event Feed */}
       <div className="divide-y divide-[#EEF1F5] max-h-[420px] overflow-y-auto">
